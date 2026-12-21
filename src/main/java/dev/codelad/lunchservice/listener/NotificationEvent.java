@@ -7,15 +7,20 @@ import lombok.EqualsAndHashCode;
 import org.springframework.context.ApplicationEvent;
 
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Spring Event для отправки уведомлений.
- * 
+ * <p>
  * Как работает:
- * 1. LunchBookingService публикует NotificationEvent (через NotificationEventPublisher)
+ * 1. Сервисы (LunchBookingService, ComboBookingService) публикуют NotificationEvent (через NotificationEventPublisher)
  * 2. NotificationEventListener получает событие и асинхронно отправляет push через Notification Service
- * 
+ * <p>
  * Это чистая архитектура — LunchService не знает про Notification Service напрямую.
+ * <p>
+ * Два идентификатора пользователя:
+ * - userId — внутренний UUID из БД этого сервиса (null для Bar Auth пользователей)
+ * - usrId — externalId из JWT (userUuid для Base Auth, user_id для Bar Auth)
  */
 @EqualsAndHashCode(callSuper = true)
 @Data
@@ -23,9 +28,17 @@ import java.util.Map;
 public class NotificationEvent extends ApplicationEvent {
 
     /**
-     * UUID пользователя (из JWT токена, externalId)
+     * Внутренний UUID пользователя из БД этого сервиса.
+     * null для пользователей Bar Auth (гости без регистрации).
      */
-    private final String userId;
+    private final UUID userId;
+
+    /**
+     * Внешний идентификатор пользователя из JWT.
+     * - userUuid (UUID как String) для Base Auth
+     * - user_id (числовой ID как String: "1001", "2001") для Bar Auth
+     */
+    private final String usrId;
 
     /**
      * Тип события (BOOKING_CREATED, BOOKING_CANCELLED, etc.)
@@ -44,7 +57,7 @@ public class NotificationEvent extends ApplicationEvent {
 
     /**
      * Дополнительные данные для шаблона:
-     * - venueName — название ресторана
+     * - venue — название ресторана
      * - bookingId — ID брони
      * - time — время брони
      * - и другие
@@ -52,57 +65,30 @@ public class NotificationEvent extends ApplicationEvent {
     private final Map<String, String> templateData;
 
     /**
-     * JWT токен пользователя (для авторизации в Notification Service)
-     * Не используется для публичного endpoint, но может понадобиться в будущем.
-     */
-    private final String jwtToken;
-
-    /**
-     * Создаёт событие для LunchBooking
+     * Создаёт событие для бронирования.
      *
-     * @param userId — UUID пользователя
+     * @param userId — внутренний UUID пользователя
+     * @param usrId — внешний идентификатор пользователя из JWT
      * @param eventType — тип события
      * @param title — заголовок
      * @param message — текст
      * @param templateData — данные для шаблона
-     * @param jwtToken — JWT токен
      */
-    public static NotificationEvent forLunchBooking(
-            String userId,
+    public static NotificationEvent forBooking(
+            UUID userId,
+            String usrId,
             NotificationEventType eventType,
             String title,
             String message,
-            Map<String, String> templateData,
-            String jwtToken
+            Map<String, String> templateData
     ) {
         return NotificationEvent.builder()
                 .userId(userId)
+                .usrId(usrId)
                 .eventType(eventType)
                 .title(title)
                 .message(message)
                 .templateData(templateData)
-                .jwtToken(jwtToken)
-                .build();
-    }
-
-    /**
-     * Создаёт событие для ComboBooking
-     */
-    public static NotificationEvent forComboBooking(
-            String userId,
-            NotificationEventType eventType,
-            String title,
-            String message,
-            Map<String, String> templateData,
-            String jwtToken
-    ) {
-        return NotificationEvent.builder()
-                .userId(userId)
-                .eventType(eventType)
-                .title(title)
-                .message(message)
-                .templateData(templateData)
-                .jwtToken(jwtToken)
                 .build();
     }
 
@@ -111,19 +97,19 @@ public class NotificationEvent extends ApplicationEvent {
      * Spring требует source в конструкторе.
      */
     public NotificationEvent(
-            String userId,
+            UUID userId,
+            String usrId,
             NotificationEventType eventType,
             String title,
             String message,
-            Map<String, String> templateData,
-            String jwtToken
+            Map<String, String> templateData
     ) {
         super(new Object()); // Spring Event требует source
         this.userId = userId;
+        this.usrId = usrId;
         this.eventType = eventType;
         this.title = title;
         this.message = message;
         this.templateData = templateData;
-        this.jwtToken = jwtToken;
     }
 }

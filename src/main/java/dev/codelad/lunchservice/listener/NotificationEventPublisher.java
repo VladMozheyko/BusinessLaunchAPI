@@ -7,12 +7,13 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Публикатор событий уведомлений.
  * 
  * Как работает:
- * 1. LunchBookingService вызывает notificationEventPublisher.publish(...)
+ * 1. Сервисы (LunchBookingService, ComboBookingService) вызывают notificationEventPublisher.publishEvent()
  * 2. EventPublisher отправляет NotificationEvent всем слушателям (NotificationEventListener)
  * 3. NotificationEventListener обрабатывает событие асинхронно
  * 
@@ -26,52 +27,36 @@ public class NotificationEventPublisher {
     private final ApplicationEventPublisher eventPublisher;
 
     /**
-     * Публикует событие создания брони обеда
+     * Публикует событие отправки уведомления.
+     * Универсальный метод для всех типов бронирований.
+     * 
+     * @param userId — внутренний UUID пользователя из БД (null для Bar Auth)
+     * @param usrId — внешний идентификатор пользователя из JWT (userUuid или user_id)
+     * @param eventType — тип события
+     * @param title — заголовок уведомления
+     * @param message — текст уведомления
+     * @param templateData — дополнительные данные для шаблона
      */
-    public void publishLunchBookingEvent(
-            String userId,
+    public void publishEvent(
+            UUID userId,
+            String usrId,
             NotificationEventType eventType,
             String title,
             String message,
-            Map<String, String> templateData,
-            String jwtToken
+            Map<String, String> templateData
     ) {
-        NotificationEvent event = new NotificationEvent(
+        NotificationEvent event = NotificationEvent.forBooking(
                 userId,
+                usrId,
                 eventType,
                 title,
                 message,
-                templateData,
-                jwtToken
+                templateData
         );
 
         eventPublisher.publishEvent(event);
 
-        log.info("[NOTIFICATION_EVENT] Published event: type={}, userId={}", eventType, userId);
-    }
-
-    /**
-     * Публикует событие создания брони комбо-набора
-     */
-    public void publishComboBookingEvent(
-            String userId,
-            NotificationEventType eventType,
-            String title,
-            String message,
-            Map<String, String> templateData,
-            String jwtToken
-    ) {
-        NotificationEvent event = new NotificationEvent(
-                userId,
-                eventType,
-                title,
-                message,
-                templateData,
-                jwtToken
-        );
-
-        eventPublisher.publishEvent(event);
-
-        log.info("[NOTIFICATION_EVENT] Published event: type={}, userId={}", eventType, userId);
+        log.info("[NOTIFICATION_EVENT] Published event: type={}, userId={}, usrId={}", 
+                eventType, userId, usrId);
     }
 }

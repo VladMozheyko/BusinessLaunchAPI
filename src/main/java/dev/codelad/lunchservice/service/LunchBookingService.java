@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -488,7 +489,8 @@ public class LunchBookingService {
      */
     private void sendBookingCreatedNotification(LunchBooking booking, String venueName) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("venue", venueName);
@@ -496,13 +498,13 @@ public class LunchBookingService {
             templateData.put("time", booking.getTime().toString());
             templateData.put("guests", String.valueOf(booking.getTotalGuests()));
 
-            notificationEventPublisher.publishLunchBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.BOOKING_CREATED,
                     "Бронь создана",
                     "Ваша бронь в " + venueName + " создана. Время: " + booking.getTime() + ", гостей: " + booking.getTotalGuests(),
-                    templateData,
-                    null // JWT токен не нужен для публичного endpoint
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send booking created notification: bookingId={}, error={}",
@@ -515,19 +517,20 @@ public class LunchBookingService {
      */
     private void sendBookingCancelledNotification(LunchBooking booking, String venueName) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("venue", venueName);
             templateData.put("bookingId", booking.getId().toString());
 
-            notificationEventPublisher.publishLunchBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.BOOKING_CANCELLED,
                     "Бронь отменена",
                     "Ваша бронь в " + venueName + " отменена.",
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send booking cancelled notification: bookingId={}, error={}",
@@ -540,19 +543,20 @@ public class LunchBookingService {
      */
     private void sendBookingCancelledByAdminNotification(LunchBooking booking, String venueName) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("venue", venueName);
             templateData.put("bookingId", booking.getId().toString());
 
-            notificationEventPublisher.publishLunchBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.BOOKING_CANCELLED_BY_ADMIN,
                     "Бронь отменена админом",
                     "Ваша бронь в " + venueName + " отменена администратором.",
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send booking cancelled by admin notification: bookingId={}, error={}",
@@ -565,20 +569,21 @@ public class LunchBookingService {
      */
     private void sendBookingApprovedNotification(LunchBooking booking, String venueName) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("venue", venueName);
             templateData.put("bookingId", booking.getId().toString());
             templateData.put("time", booking.getTime().toString());
 
-            notificationEventPublisher.publishLunchBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.BOOKING_APPROVED,
                     "Бронь одобрена",
                     "Ваша бронь в " + venueName + " одобрена. Время: " + booking.getTime(),
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send booking approved notification: bookingId={}, error={}",
@@ -591,19 +596,20 @@ public class LunchBookingService {
      */
     private void sendBookingCompletedNotification(LunchBooking booking, String venueName) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("venue", venueName);
             templateData.put("bookingId", booking.getId().toString());
 
-            notificationEventPublisher.publishLunchBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.BOOKING_COMPLETED,
                     "Бронь завершена",
                     "Ваша бронь в " + venueName + " завершена. Спасибо, что пришли!",
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send booking completed notification: bookingId={}, error={}",

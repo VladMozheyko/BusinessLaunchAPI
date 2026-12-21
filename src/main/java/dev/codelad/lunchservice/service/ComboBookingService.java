@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.UUID;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -496,20 +497,21 @@ public class ComboBookingService {
      */
     private void sendComboBookingCreatedNotification(ComboBooking booking, Long venueId) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("bookingId", booking.getId().toString());
             templateData.put("time", booking.getTime().toString());
             templateData.put("guests", String.valueOf(booking.getTotalGuests()));
 
-            notificationEventPublisher.publishComboBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.COMBO_BOOKING_CREATED,
                     "Комбо-бронь создана",
                     "Ваша бронь комбо-набора создана. Время: " + booking.getTime() + ", гостей: " + booking.getTotalGuests(),
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send combo booking created notification: bookingId={}, error={}",
@@ -522,18 +524,19 @@ public class ComboBookingService {
      */
     private void sendComboBookingCancelledNotification(ComboBooking booking) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("bookingId", booking.getId().toString());
 
-            notificationEventPublisher.publishComboBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.COMBO_BOOKING_CANCELLED,
                     "Комбо-бронь отменена",
                     "Ваша бронь комбо-набора отменена.",
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send combo booking cancelled notification: bookingId={}, error={}",
@@ -546,18 +549,19 @@ public class ComboBookingService {
      */
     private void sendComboBookingCancelledByAdminNotification(ComboBooking booking) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("bookingId", booking.getId().toString());
 
-            notificationEventPublisher.publishComboBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.COMBO_BOOKING_CANCELLED_BY_ADMIN,
                     "Комбо-бронь отменена админом",
                     "Ваша бронь комбо-набора отменена администратором.",
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send combo booking cancelled by admin notification: bookingId={}, error={}",
@@ -570,19 +574,20 @@ public class ComboBookingService {
      */
     private void sendComboBookingApprovedNotification(ComboBooking booking) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("bookingId", booking.getId().toString());
             templateData.put("time", booking.getTime().toString());
 
-            notificationEventPublisher.publishComboBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.COMBO_BOOKING_APPROVED,
                     "Комбо-бронь одобрена",
                     "Ваша бронь комбо-набора одобрена. Время: " + booking.getTime(),
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send combo booking approved notification: bookingId={}, error={}",
@@ -595,18 +600,19 @@ public class ComboBookingService {
      */
     private void sendComboBookingCompletedNotification(ComboBooking booking) {
         try {
-            String userId = securityContextHelper.getCurrentExternalId().toString();
+            UUID userId = securityContextHelper.getCurrentUserId();
+            String usrId = securityContextHelper.getCurrentExternalId();
             
             Map<String, String> templateData = new HashMap<>();
             templateData.put("bookingId", booking.getId().toString());
 
-            notificationEventPublisher.publishComboBookingEvent(
+            notificationEventPublisher.publishEvent(
                     userId,
+                    usrId,
                     NotificationEventType.COMBO_BOOKING_COMPLETED,
                     "Комбо-бронь завершена",
                     "Ваша бронь комбо-набора завершена. Спасибо, что пришли!",
-                    templateData,
-                    null
+                    templateData
             );
         } catch (Exception e) {
             log.error("[NOTIFICATION_ERROR] Failed to send combo booking completed notification: bookingId={}, error={}",

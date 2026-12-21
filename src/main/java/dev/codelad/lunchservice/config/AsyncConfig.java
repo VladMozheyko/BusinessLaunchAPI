@@ -1,6 +1,5 @@
 package dev.codelad.lunchservice.config;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableAsync;
@@ -9,38 +8,37 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import java.util.concurrent.Executor;
 
 /**
- * Конфигурация асинхронных задач.
- * Настраивает пул потоков для @Async методов.
+ * Конфигурация асинхронных задач для LunchService.
+ * 
+ * Содержит dedicated thread pool для обработки уведомлений.
+ * Это позволяет не блокировать основной поток обработки запросов.
  */
-@Slf4j
 @Configuration
 @EnableAsync
 public class AsyncConfig {
 
     /**
-     * Пул потоков для синхронизации с Food Service.
+     * Thread pool для обработки уведомлений.
      * 
      * Параметры:
-     * - corePoolSize: 2 — базовое количество потоков (обычно 2 заведения синхронизируются)
-     * - maxPoolSize: 5 — максимум при пиковой нагрузке (5 пользователей заходят одновременно)
-     * - queueCapacity: 10 — очередь задач, если все потоки заняты
-     * - threadNamePrefix: "food-sync-" — для отладки в логах
-     * - rejectionPolicy: CallerRunsPolicy — если очередь заполнена, запускается в основном потоке
+     * - corePoolSize: 2 (базовое количество потоков)
+     * - maxPoolSize: 5 (максимальное количество потоков)
+     * - queueCapacity: 100 (ёмкость очереди)
+     * - threadNamePrefix: "notification-" (префикс для идентификации в тредах)
+     * - rejectedExecutionHandler: CallerRunsPolicy (backpressure)
      */
-    @Bean("foodSyncExecutor")
-    public Executor foodSyncExecutor() {
+    @Bean(name = "notificationExecutor")
+    public Executor notificationExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(2);
         executor.setMaxPoolSize(5);
-        executor.setQueueCapacity(10);
-        executor.setThreadNamePrefix("food-sync-");
+        executor.setQueueCapacity(100);
+        executor.setThreadNamePrefix("notification-");
         executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
-        executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAllowCoreThreadTimeOut(false);
         executor.initialize();
-        
-        log.info("[ASYNC] Food Sync Executor initialized: core=2, max=5, queue=10");
-        
         return executor;
     }
 }

@@ -33,12 +33,6 @@ public final class ApiTags {
     /** Карточки заведений — управление карточками бизнес-ланчей */
     public static final String VENUE_PROFILES = "\uD83D\uDCC1 Карточки заведений";
 
-    /** Устройства — управление регистрацией и привязкой устройств */
-    public static final String DEVICES = "\uD83D\uDCF1 Устройства";
-
-    /** Настройки — управление настройками уведомлений пользователя */
-    public static final String PREFERENCES = "\u2699\uFE0F Настройки уведомлений";
-
     /** Синхронизация с Food Service — управление синхронизацией категорий и блюд из кассового аппарата */
     public static final String FOOD_SYNC = "\uD83D\uDD04 Синхронизация Food Service";
 
@@ -78,12 +72,6 @@ public final class ApiTags {
 
     /** API для управления карточками заведений (создание, обновление, расписание работы, логотип) */
     public static final String VENUE_PROFILES_DESC = "API для управления карточками заведений (создание, обновление, расписание работы, логотип)";
-
-    /** API для регистрации и управления устройствами пользователей */
-    public static final String DEVICES_DESC = "API для регистрации и управления устройствами пользователей";
-
-    /** API для управления настройками уведомлений пользователя */
-    public static final String PREFERENCES_DESC = "API для управления настройками уведомлений пользователя";
 
     /** API для синхронизации данных из Food Service (категории, блюда, логотип) — scheduled, lazy и manual sync */
     public static final String FOOD_SYNC_DESC = "API для синхронизации данных из Food Service (категории, блюда, логотип) — scheduled, lazy и manual sync";

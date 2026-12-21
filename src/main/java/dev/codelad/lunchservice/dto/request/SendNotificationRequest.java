@@ -6,7 +6,6 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -64,35 +63,4 @@ public class SendNotificationRequest {
      * Дополнительные данные.
      */
     private Map<String, Object> data;
-
-    /**
-     * Создаёт SendNotificationRequest из NotificationEvent.
-     * 
-     * @param userId — UUID пользователя (String)
-     * @param title — заголовок
-     * @param message — текст
-     * @param templateData — дополнительные данные
-     * @return готовый запрос для Notification Service
-     */
-    public static SendNotificationRequest fromEvent(String userId, String title, String message, Map<String, String> templateData) {
-        SendNotificationRequest request = new SendNotificationRequest();
-        request.setTitle(title);
-        request.setBody(message != null ? message : "");
-        
-        List<UUID> userIds = new ArrayList<>();
-        if (userId != null && !userId.isBlank()) {
-            userIds.add(UUID.fromString(userId));
-        }
-        request.setUserIds(userIds);
-        
-        Map<String, Object> dataMap = new HashMap<>();
-        if (templateData != null) {
-            dataMap.putAll(templateData);
-        }
-        request.setData(dataMap);
-        
-        request.setChannel("SYSTEM");
-        
-        return request;
-    }
 }

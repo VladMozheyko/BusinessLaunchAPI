@@ -2,6 +2,8 @@ package dev.codelad.lunchservice.listener;
 
 import dev.codelad.lunchservice.dto.request.SendNotificationRequest;
 import dev.codelad.lunchservice.dto.response.NotificationResponse;
+import dev.codelad.lunchservice.enums.NotificationChannel;
+import dev.codelad.lunchservice.enums.NotificationEventType;
 import dev.codelad.lunchservice.repository.NotificationFeignClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -10,14 +12,20 @@ import org.springframework.stereotype.Component;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.ResponseEntity;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
 /**
  * Слушатель событий уведомлений.
  * 
  * Как работает:
  * 1. NotificationEventPublisher публикует NotificationEvent
  * 2. Этот слушатель получает событие через @EventListener
- * 3. Метод handleNotificationEvent помечен @Async — выполняется в отдельном потоке
- * 4. Слушатель преобразует NotificationEvent в SendNotificationRequest
+ * 3. Метод handleNotificationEvent помечен @Async("notificationExecutor") — выполняется в dedicated thread pool
+ * 4. Слушатель определяет channel и priority на основе eventType
  * 5. Отправляет запрос через NotificationFeignClient к Notification Service
  * 
  * Почему @Async?
@@ -34,28 +42,28 @@ public class NotificationEventListener {
 
     /**
      * Обрабатывает событие отправки уведомления.
-     * Выполняется асинхронно в отдельном потоке.
+     * Выполняется асинхронно в dedicated thread pool.
      *
      * @param event — событие с данными уведомления
      */
     @EventListener
-    @Async
+    @Async("notificationExecutor")
     public void handleNotificationEvent(NotificationEvent event) {
-        log.info("[NOTIFICATION_LISTENER] Received event: type={}, userId={}", event.getEventType(), event.getUserId());
+        log.info("[NOTIFICATION_LISTENER] Received event: type={}, userId={}, usrId={}", 
+                event.getEventType(), event.getUserId(), event.getUsrId());
 
         try {
-            // 1. Создаём запрос для Notification Service
-            SendNotificationRequest request = SendNotificationRequest.fromEvent(
-                    event.getUserId(),
-                    event.getTitle(),
-                    event.getMessage(),
-                    event.getTemplateData()
-            );
+            // 1. Определяем channel и priority на основе eventType
+            NotificationChannel channel = determineChannel(event.getEventType());
+            boolean highPriority = isHighPriority(event.getEventType());
 
-            // 2. Отправляем через Feign-клиент (требует X-Internal-Service-Key header)
-            ResponseEntity<NotificationResponse> response = notificationFeignClient.sendNotification(request);
+            // 2. Создаём запрос для Notification Service
+            SendNotificationRequest request = buildNotificationRequest(event, channel, highPriority);
 
-            // 3. Обрабатываем ответ
+            // 3. Отправляем через Feign-клиент (требует X-Internal-Service-Key header)
+            ResponseEntity<NotificationResponse> response = notificationFeignClient.createNotification(request);
+
+            // 4. Обрабатываем ответ
             if (response.getBody() != null) {
                 NotificationResponse body = response.getBody();
                 log.info("[NOTIFICATION_SENT] Success: type={}, userId={}, notificationId={}, status={}",
@@ -78,5 +86,88 @@ public class NotificationEventListener {
                     e.getMessage(),
                     e);
         }
+    }
+
+    /**
+     * Определяет канал уведомления на основе типа события.
+     * 
+     * @param eventType — тип события
+     * @return канал уведомления
+     */
+    private NotificationChannel determineChannel(NotificationEventType eventType) {
+        // Все события бронирования — системные
+        return NotificationChannel.SYSTEM;
+    }
+
+    /**
+     * Определяет, является ли событие приоритетным.
+     * 
+     * @param eventType — тип события
+     * @return true если событие приоритетное
+     */
+    private boolean isHighPriority(NotificationEventType eventType) {
+        // Отмены бронирований администратором — приоритетные
+        return eventType == NotificationEventType.BOOKING_CANCELLED_BY_ADMIN
+                || eventType == NotificationEventType.COMBO_BOOKING_CANCELLED_BY_ADMIN;
+    }
+
+    /**
+     * Строит SendNotificationRequest из события.
+     * 
+     * @param event — событие уведомления
+     * @param channel — канал уведомления
+     * @param highPriority — флаг приоритета
+     * @return готовый запрос для Notification Service
+     */
+    private SendNotificationRequest buildNotificationRequest(
+            NotificationEvent event,
+            NotificationChannel channel,
+            boolean highPriority) {
+
+        SendNotificationRequest request = new SendNotificationRequest();
+        request.setTitle(event.getTitle());
+        request.setBody(event.getMessage() != null ? event.getMessage() : "");
+
+        // Формируем список userIds из двух источников:
+        // - userId: внутренний UUID из БД (может быть null для Bar Auth)
+        // - usrId: внешний ID из JWT (userUuid или user_id)
+        List<UUID> userIds = new ArrayList<>();
+        
+        // Добавляем внутренний UUID (если есть)
+        if (event.getUserId() != null) {
+            userIds.add(event.getUserId());
+        }
+        
+        // Добавляем внешний ID (если есть и не совпадает с userId)
+        if (event.getUsrId() != null && !event.getUsrId().isBlank()) {
+            try {
+                // Пробуем парсить как UUID (для Base Auth: userUuid)
+                UUID externalId = UUID.fromString(event.getUsrId());
+                if (!userIds.contains(externalId)) {
+                    userIds.add(externalId);
+                }
+            } catch (IllegalArgumentException e) {
+                // Числовой ID (Bar Auth: 1001, 2001) — не UUID
+                // Notification Service должен обработать это separately
+                log.debug("[NOTIFICATION_BUILD] usrId is not UUID (Bar Auth): {}", event.getUsrId());
+            }
+        }
+        
+        request.setUserIds(userIds);
+
+        // Преобразуем templateData из Map<String, String> в Map<String, Object>
+        Map<String, Object> dataMap = new HashMap<>();
+        if (event.getTemplateData() != null) {
+            dataMap.putAll(event.getTemplateData());
+        }
+        // Добавляем group — аналогично Reservation Service
+        dataMap.put("group", event.getEventType().getGroup().getCode());
+        request.setData(dataMap);
+
+        request.setChannel(channel.name());
+        request.setHighPriority(highPriority);
+        request.setCollapseKey(event.getEventType().name());
+
+        return request;
     }
 }

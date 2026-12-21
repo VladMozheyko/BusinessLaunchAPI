@@ -84,8 +84,7 @@ public class OpenAPIConfiguration {
             registerTag(openApi, ApiTags.COMBOS, ApiTags.COMBOS_DESC);
             registerTag(openApi, ApiTags.LUNCH_BOOKINGS, ApiTags.LUNCH_BOOKINGS_DESC);
             registerTag(openApi, ApiTags.FOOD_SYNC, ApiTags.FOOD_SYNC_DESC);
-            registerTag(openApi, ApiTags.PREFERENCES, ApiTags.PREFERENCES_DESC);
-            registerTag(openApi, ApiTags.DEVICES, ApiTags.DEVICES_DESC);
+            registerTag(openApi, ApiTags.VENUE_SETTINGS, ApiTags.VENUE_SETTINGS_DESC);
 
             log.info("Зарегистрировано {} тегов в заданном порядке", openApi.getTags().size());
         };

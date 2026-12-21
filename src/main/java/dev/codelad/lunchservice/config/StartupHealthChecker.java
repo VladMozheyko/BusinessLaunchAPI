@@ -33,8 +33,8 @@ public class StartupHealthChecker implements CommandLineRunner {
     @Value("${venue.service.url:https://center.beer}")
     private String venueServiceUrl;
 
-    @Value("${notification.internal.service.key:}")
-    private String internalServiceKey;
+    @Value("${notification.service.api-key:}")
+    private String apiKey;
 
     @Value("${food.service.path:/api/v2/food}")
     private String foodServicePath;
@@ -84,12 +84,12 @@ public class StartupHealthChecker implements CommandLineRunner {
         log.info("📬 Notification Service: {}", notificationServiceUrl);
         log.info("─".repeat(60));
 
-        String url = notificationServiceUrl + "/api/public/devices";
+        String url = notificationServiceUrl + "/api/notifications/send";
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        if (internalServiceKey != null && !internalServiceKey.isBlank()) {
-            headers.set("X-Internal-Service-Key", internalServiceKey);
+        if (apiKey != null && !apiKey.isBlank()) {
+            headers.set("X-Internal-Service-Key", apiKey);
         }
 
         // Заведомо невалидный payload — валидатор обязан его отвергнуть.

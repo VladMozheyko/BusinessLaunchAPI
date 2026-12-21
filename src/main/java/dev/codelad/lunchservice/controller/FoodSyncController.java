@@ -77,7 +77,7 @@ public class FoodSyncController {
     @Operation(
             summary = "Запустить синхронизацию логотипа из Food Service",
             description = "Подтягивает только логотип заведения из кассового аппарата (Food Service). " +
-                    "Категории и блюда не обнов��яются. " +
+                    "Категории и блюда не обновляются. " +
                     "Используется когда нужно обновить только логотип без изменения меню.",
             tags = {ApiTags.FOOD_SYNC, ApiTags.BAR_BREW_OWNER}
     )

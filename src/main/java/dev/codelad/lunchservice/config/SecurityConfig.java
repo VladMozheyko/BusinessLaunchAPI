@@ -130,9 +130,8 @@ public class SecurityConfig {
 
                         // ===== PROTECTED endpoints (требуется JWT) =====
                         // Все эндпоинты /api/lunch/** требуют JWT, но детальная проверка прав в PermissionService
+                        // Все эндпоинды /api/lunch/** требуют JWT, но детальная проверка прав в PermissionService
                         .requestMatchers("/api/lunch/**").authenticated()
-                        .requestMatchers("/api/devices/**").authenticated()
-                        .requestMatchers("/api/notifications/**").authenticated()
 
                         // ===== ДОСТУП ПО РОЛЯМ =====
                         .requestMatchers("/api/admin/**").hasRole(Role.ROLE_GLOBAL_ADMIN.getShortName())
