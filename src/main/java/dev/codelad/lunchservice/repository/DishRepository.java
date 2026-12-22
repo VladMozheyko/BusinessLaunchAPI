@@ -14,11 +14,6 @@ import java.util.UUID;
 public interface DishRepository extends JpaRepository<Dish, UUID> {
 
     /**
-     * Найти все активные блюда для категории.
-     */
-    List<Dish> findByCategoryIdAndActiveTrue(Long categoryId);
-
-    /**
      * Найти все активные блюда для заведения (через категории).
      */
     @Query("SELECT d FROM Dish d WHERE d.category.venueProfile = :venueProfile AND d.active = true")
@@ -29,4 +24,20 @@ public interface DishRepository extends JpaRepository<Dish, UUID> {
      */
     @Query("SELECT d FROM Dish d WHERE d.category.id = :categoryId AND d.active = true")
     List<Dish> findByCategoryIdActive(@Param("categoryId") Long categoryId);
+
+    /**
+     * Найти все блюда для заведения с EAGER loading категории.
+     * Используется для синхронизации Food Service для конкретного venue.
+     */
+    @Query("SELECT DISTINCT d FROM Dish d " +
+           "LEFT JOIN FETCH d.category " +
+           "WHERE d.category.venueProfile.venueId = :venueId")
+    List<Dish> findByVenueIdWithCategory(@Param("venueId") Long venueId);
+
+    /**
+     * Найти блюдо по ID с блокировкой для обновления (SELECT ... FOR UPDATE).
+     * Используется для предотвращения race condition при проверке лимитов.
+     */
+    @Query("SELECT d FROM Dish d WHERE d.id = :id")
+    Dish findByIdForUpdate(@Param("id") UUID id);
 }

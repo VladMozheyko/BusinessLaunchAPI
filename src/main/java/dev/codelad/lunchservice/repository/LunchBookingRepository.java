@@ -7,42 +7,14 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @Repository
-public interface LunchBookingRepository extends JpaRepository<LunchBooking, java.util.UUID> {
-
-    /**
-     * Подсчитать текущую занятость заведения в слот.
-     * Суммирует totalGuests всех броней с status != CANCELLED.
-     */
-    @Query("SELECT COALESCE(SUM(b.totalGuests), 0) FROM LunchBooking b " +
-           "WHERE b.venue.id = :venueId " +
-           "AND b.time = :time " +
-           "AND b.status <> 'CANCELLED'")
-    Integer sumTotalGuestsByVenueAndTime(
-            @Param("venueId") Long venueId,
-            @Param("time") LocalTime time
-    );
-
-    /**
-     * Подсчитать занятость заведения на конкретную дату и время.
-     */
-    @Query("SELECT COALESCE(SUM(b.totalGuests), 0) FROM LunchBooking b " +
-           "WHERE b.venue.id = :venueId " +
-           "AND b.time = :time " +
-           "AND b.status IN :statuses " +
-           "AND b.createdAt >= :startDate AND b.createdAt < :endDate")
-    int sumTotalGuestsByVenueAndTimeAndDate(
-            @Param("venueId") Long venueId,
-            @Param("time") LocalTime time,
-            @Param("statuses") List<BookingStatus> statuses,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate
-    );
+public interface LunchBookingRepository extends JpaRepository<LunchBooking, UUID> {
 
     /**
      * Найти бронирование по коду отмены.
@@ -51,23 +23,44 @@ public interface LunchBookingRepository extends JpaRepository<LunchBooking, java
 
     /**
      * Найти все бронирования пользователя, отсортированные по дате создания (новые первые).
+     * EAGER loading venue и items для предотвращения LazyInitializationException.
      */
-    List<LunchBooking> findByUserIdOrderByCreatedAtDesc(String userId);
+    @Query("SELECT DISTINCT b FROM LunchBooking b " +
+           "LEFT JOIN FETCH b.venue " +
+           "LEFT JOIN FETCH b.items i " +
+           "LEFT JOIN FETCH i.dish " +
+           "WHERE b.userId = :userId " +
+           "ORDER BY b.createdAt DESC")
+    List<LunchBooking> findByUserIdWithVenueAndItemsOrderByCreatedAtDesc(@Param("userId") UUID userId);
+
+    /**
+     * Суммарное зарезервированное количество позиций блюда в активных бронях на дату слота.
+     * Используется для проверки лимита dish.quantity.
+     */
+    @Query("SELECT COALESCE(SUM(i.quantity), 0) FROM LunchBooking b JOIN b.items i " +
+           "WHERE i.dish.id = :dishId " +
+           "AND b.status IN :statuses " +
+           "AND b.date = :slotDate")
+    int sumQuantityByDishIdAndDate(
+            @Param("dishId") UUID dishId,
+            @Param("statuses") List<BookingStatus> statuses,
+            @Param("slotDate") LocalDate slotDate
+    );
 
     /**
      * Проверить, есть ли активные заказы с данным блюдом.
      * Активные статусы: PENDING (на подтверждении), APPROVED (одобрен).
      */
-    @Query("SELECT DISTINCT b FROM LunchBooking b JOIN b.items i " +
+    @Query("SELECT CASE WHEN COUNT(b) > 0 THEN true ELSE false END FROM LunchBooking b JOIN b.items i " +
            "WHERE i.dish.id = :dishId " +
            "AND b.status IN ('PENDING', 'APPROVED')")
-    boolean existsByDishIdAndActiveOrders(@Param("dishId") java.util.UUID dishId);
+    boolean existsByDishIdAndActiveOrders(@Param("dishId") UUID dishId);
 
     /**
      * Найти все NO_SHOW бронирования для пользователя.
      */
     @Query("SELECT b FROM LunchBooking b WHERE b.status = 'NO_SHOW' AND b.userId = :userId")
-    List<LunchBooking> findByUserIdAndNoShow(@Param("userId") java.util.UUID userId);
+    List<LunchBooking> findByUserIdAndNoShow(@Param("userId") UUID userId);
 
     /**
      * Найти все NO_SHOW бронирования для телефона.
@@ -77,7 +70,25 @@ public interface LunchBookingRepository extends JpaRepository<LunchBooking, java
 
     /**
      * Найти все просроченные APPROVED бронирования для scheduled task.
+     * LIMIT 100 для предотвращения перегрузки при больших объёмах данных.
      */
-    @Query("SELECT b FROM LunchBooking b WHERE b.status = 'APPROVED' AND b.expiredAt < :now")
-    List<LunchBooking> findExpiredApprovedBookings(@Param("now") java.time.Instant now);
+    @Query("SELECT b FROM LunchBooking b WHERE b.status = 'APPROVED' AND b.expiredAt < :now ORDER BY b.expiredAt ASC")
+    List<LunchBooking> findExpiredApprovedBookings(@Param("now") Instant now);
+
+    /**
+     * Найти бронирование по ID с EAGER loading venue и items.
+     * Для предотвращения LazyInitializationException при сериализации.
+     */
+    @Query("SELECT DISTINCT b FROM LunchBooking b " +
+           "LEFT JOIN FETCH b.venue " +
+           "LEFT JOIN FETCH b.items i " +
+           "LEFT JOIN FETCH i.dish " +
+           "WHERE b.id = :id")
+    Optional<LunchBooking> findByIdWithVenueAndItems(@Param("id") UUID id);
+
+    /**
+     * Найти все бронирования пользователя по userId.
+     * Используется для удаления/анонимизации данных пользователя (152-ФЗ).
+     */
+    List<LunchBooking> findByUserId(@Param("userId") UUID userId);
 }

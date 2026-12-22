@@ -7,6 +7,7 @@ import dev.codelad.lunchservice.dto.request.CancelByCodeRequest;
 import dev.codelad.lunchservice.dto.request.CancelByPhoneRequest;
 import dev.codelad.lunchservice.dto.request.CreateLunchBookingRequest;
 import dev.codelad.lunchservice.dto.response.LunchBookingResponse;
+import dev.codelad.lunchservice.dto.response.NoShowStatsResponse;
 import dev.codelad.lunchservice.entity.LunchBooking;
 import dev.codelad.lunchservice.service.LunchBookingService;
 import dev.codelad.lunchservice.util.IpAddressUtils;
@@ -240,6 +241,28 @@ public class LunchBookingController {
         permissionService.checkGlobalAdminOrOwnerAccess();
         LunchBooking marked = lunchBookingService.markNoShow(id);
         return ResponseEntity.ok(LunchBookingResponse.from(marked));
+    }
+
+    @GetMapping("/booking/noshows/{userId}")
+    @Operation(
+            summary = "Статистика неявок пользователя",
+            description = """
+                    Возвращает статистику неявок пользователя:
+                    - Общее количество неявок
+                    - Список всех бронирований со статусом NO_SHOW
+                    <br><br>
+                    Только для BAR/BREW OWNER, GLOBAL_ADMIN, LOCATION_MANAGER.
+                """,
+            tags = {ApiTags.LUNCH_BOOKINGS, ApiTags.GLOBAL_ADMIN}
+    )
+    @ApiResponse(responseCode = "200", description = "Статистика получена")
+    @ApiResponse(responseCode = "404", description = "Пользователь не найден")
+    public ResponseEntity<NoShowStatsResponse> getNoShowStats(
+            @Parameter(description = "ID пользователя", required = true)
+            @PathVariable("userId") java.util.UUID userId) {
+        permissionService.checkGlobalAdminOrOwnerAccess();
+        NoShowStatsResponse stats = lunchBookingService.getNoShowStats(userId);
+        return ResponseEntity.ok(stats);
     }
 
     /**

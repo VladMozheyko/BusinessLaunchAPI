@@ -11,12 +11,12 @@ import java.util.UUID;
 
 /**
  * Публикатор событий уведомлений.
- * 
+ * <p>
  * Как работает:
  * 1. Сервисы (LunchBookingService, ComboBookingService) вызывают notificationEventPublisher.publishEvent()
- * 2. EventPublisher отправляет NotificationEvent всем слушателям (NotificationEventListener)
- * 3. NotificationEventListener обрабатывает событие асинхронно
- * 
+ * 2. EventPublisher отправляет NotificationEvent слушателям (NotificationEventListener)
+ * 3. NotificationEventListener обрабатывает событие асинхронно после коммита транзакции (AFTER_COMMIT)
+ * <p>
  * LunchService НЕ знает про Notification Service — он просто публикует события.
  */
 @Component

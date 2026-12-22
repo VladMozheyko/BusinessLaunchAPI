@@ -8,6 +8,7 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
@@ -21,6 +22,7 @@ public class ComboBookingResponse {
 
     private UUID id;
     private Long venueId;
+    private LocalDate date;
     private LocalTime time;
     private String status;
     private String cancelCode;
@@ -37,6 +39,7 @@ public class ComboBookingResponse {
         ComboBookingResponse response = new ComboBookingResponse();
         response.id = booking.getId();
         response.venueId = booking.getVenueId();
+        response.date = booking.getDate();
         response.time = booking.getTime();
         response.status = booking.getStatus().name();
         response.cancelCode = booking.getCancelCode();
@@ -45,9 +48,9 @@ public class ComboBookingResponse {
         response.comment = booking.getComment();
         response.totalGuests = booking.getTotalGuests();
         response.totalPrice = calculateTotalPrice(booking);
-        response.items = booking.getItems().stream()
+        response.items = booking.getItems() != null ? booking.getItems().stream()
                 .map(ComboItemResponse::from)
-                .toList();
+                .toList() : List.of();
         response.createdAt = booking.getCreatedAt();
         response.updatedAt = booking.getUpdatedAt();
         return response;
@@ -61,10 +64,10 @@ public class ComboBookingResponse {
                 .map(item -> {
                     BigDecimal comboTotal = BigDecimal.valueOf(item.getPriceAtOrder())
                             .multiply(BigDecimal.valueOf(item.getQuantity()));
-                    BigDecimal addonsTotal = item.getAddons().stream()
+                    BigDecimal addonsTotal = item.getAddons() != null ? item.getAddons().stream()
                             .map(addon -> BigDecimal.valueOf(addon.getPriceAtOrder())
                                     .multiply(BigDecimal.valueOf(addon.getQuantity())))
-                            .reduce(BigDecimal.ZERO, BigDecimal::add);
+                            .reduce(BigDecimal.ZERO, BigDecimal::add) : BigDecimal.ZERO;
                     return comboTotal.add(addonsTotal);
                 })
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -91,9 +94,9 @@ public class ComboBookingResponse {
             response.price = item.getPriceAtOrder();
             response.totalPrice = BigDecimal.valueOf(item.getPriceAtOrder())
                     .multiply(BigDecimal.valueOf(item.getQuantity()));
-            response.addons = item.getAddons().stream()
+            response.addons = item.getAddons() != null ? item.getAddons().stream()
                     .map(ComboAddonResponse::from)
-                    .toList();
+                    .toList() : List.of();
             return response;
         }
     }

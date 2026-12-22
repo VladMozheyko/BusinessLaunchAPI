@@ -27,23 +27,16 @@ public class AuthenticatedUser {
     private final String userType;       // "bar", "brew", "admin"
     private final Long venueId;          // bar_id / brew_id из Bar Auth JWT
     private final VenueProfile venueProfile;  // карточка заведения (для доступа к данным)
-
-    public boolean hasEmail() {
-        return email != null && !email.isEmpty();
-    }
-
-    public boolean hasRole(Role role) {
-        return authorities != null && authorities.stream()
-                .anyMatch(a -> Objects.equals(a.getAuthority(), role.getAuthority()));
-    }
+    private final boolean locationManager;  // назначен Manager на venue
+    private final boolean locationEmployee; // назначен Employee на venue
 
     // Методы для Bar Auth
     public boolean isBarOwner() {
-        return userType != null && "bar".equals(userType);
+        return "bar".equals(userType);
     }
 
     public boolean isBrewOwner() {
-        return userType != null && "brew".equals(userType);
+        return "brew".equals(userType);
     }
 
     public boolean isOwner() {
@@ -51,6 +44,6 @@ public class AuthenticatedUser {
     }
 
     public boolean isAdmin() {
-        return userType != null && "admin".equals(userType);
+        return "admin".equals(userType);
     }
 }

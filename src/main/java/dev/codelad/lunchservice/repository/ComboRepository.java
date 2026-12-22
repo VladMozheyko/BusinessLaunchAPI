@@ -18,19 +18,22 @@ public interface ComboRepository extends JpaRepository<Combo, Long> {
     List<Combo> findByVenueProfileAndHiddenFalse(VenueProfile venueProfile);
 
     /**
-     * Найти все активные комбо для профиля заведения (включая скрытые).
-     */
-    List<Combo> findByVenueProfile(VenueProfile venueProfile);
-
-    /**
      * Проверить, есть ли активные заказы для блюд в категориях комбо.
+     * Ищет PENDING/APPROVED LunchBooking, содержащие блюда из категорий комбо.
      */
-    @Query("SELECT COUNT(DISTINCT i.id) > 0 FROM Combo c " +
-            "JOIN c.categories cat " +
-            "JOIN Dish d ON d.category.id = cat.id " +
-            "JOIN LunchOrderItem i ON i.dish.id = d.id " +
-            "JOIN LunchBooking b ON b.id = i.booking.id " +
-            "WHERE c.id = :comboId " +
+    @Query("SELECT CASE WHEN COUNT(b) > 0 THEN true ELSE false END " +
+            "FROM LunchBooking b " +
+            "JOIN b.items i " +
+            "JOIN i.dish d " +
+            "JOIN d.category cat " +
+            "WHERE cat.id IN (SELECT cc.id FROM Combo c JOIN c.categories cc WHERE c.id = :comboId) " +
             "AND b.status IN ('PENDING', 'APPROVED')")
     boolean existsActiveOrders(@Param("comboId") Long comboId);
+
+    /**
+     * Найти комбо по ID с блокировкой для обновления (SELECT ... FOR UPDATE).
+     * Используется для предотвращения race condition при проверке daily limit.
+     */
+    @Query("SELECT c FROM Combo c WHERE c.id = :id")
+    Combo findByIdForUpdate(@Param("id") Long id);
 }

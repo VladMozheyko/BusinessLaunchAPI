@@ -1,11 +1,13 @@
 package dev.codelad.lunchservice.entity;
 
+import dev.codelad.lunchservice.converter.EncryptedStringConverter;
 import dev.codelad.lunchservice.enums.BookingStatus;
 import dev.codelad.lunchservice.util.CancelCodeGenerator;
 import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,11 +32,11 @@ public class LunchBooking {
     private UUID id;
 
     /**
-     * ID пользователя, который создал бронирование (externalId из Auth-сервиса).
-     * Хранится как String для поддержки UUID и числовых ID.
+     * ID пользователя, который создал бронирование (userUuid из Auth-сервиса).
+     * Хранится как UUID — все пользователи LunchService приходят из Auth Service.
      */
     @Column(name = "user_id", nullable = false)
-    private String userId;
+    private UUID userId;
 
     /**
      * Заведение, к которому привязано бронирование.
@@ -42,6 +44,12 @@ public class LunchBooking {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "venue_id", nullable = false)
     private VenueProfile venue;
+
+    /**
+     * Дата слота бронирования.
+     */
+    @Column(name = "date", nullable = false)
+    private LocalDate date;
 
     /**
      * Время начала слота ланча (только время, без даты).
@@ -68,8 +76,10 @@ public class LunchBooking {
     /**
      * Номер телефона пользователя для отмены бронирования.
      * Используется для идентификации незарегистрированных пользователей.
+     * Шифруется автоматически при записи в БД (AES-256-GCM).
      */
     @Column(name = "phone_number", length = 20)
+    @Convert(converter = EncryptedStringConverter.class)
     private String phoneNumber;
 
     /**
@@ -82,7 +92,7 @@ public class LunchBooking {
 
     /**
      * Время, после которого бронь считается просроченной (устанавливается при APPROVED).
-     * booking.time + 40 минут.
+     * Время слота + grace period заведения.
      */
     @Column(name = "expired_at")
     private Instant expiredAt;
@@ -96,8 +106,10 @@ public class LunchBooking {
 
     /**
      * Номер телефона для guests (snapshot no-show phone).
+     * Шифруется автоматически при записи в БД (AES-256-GCM).
      */
     @Column(name = "no_show_phone", length = 20)
+    @Convert(converter = EncryptedStringConverter.class)
     private String noShowPhone;
 
     /**

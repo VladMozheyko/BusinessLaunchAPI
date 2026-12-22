@@ -3,9 +3,12 @@ package dev.codelad.lunchservice.controller;
 import dev.codelad.lunchservice.config.swagger.ApiTags;
 import dev.codelad.lunchservice.dto.request.VenueProfileRequest;
 import dev.codelad.lunchservice.dto.response.VenueProfileResponse;
+import dev.codelad.lunchservice.entity.LocationMember;
 import dev.codelad.lunchservice.security.PermissionService;
 import dev.codelad.lunchservice.security.Role;
 import dev.codelad.lunchservice.security.SecurityContextHelper;
+import dev.codelad.lunchservice.service.AuthorizationService;
+import dev.codelad.lunchservice.service.LocationMemberService;
 import dev.codelad.lunchservice.service.VenueProfileService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -21,8 +24,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -39,6 +44,8 @@ public class VenueProfileController {
     private final VenueProfileService venueProfileService;
     private final SecurityContextHelper securityContextHelper;
     private final PermissionService permissionService;
+    private final AuthorizationService authorizationService;
+    private final LocationMemberService locationMemberService;
 
     @PostMapping
     @Operation(
@@ -92,11 +99,10 @@ public class VenueProfileController {
     @ApiResponse(responseCode = "404", description = "Карточка не найдена")
     public ResponseEntity<VenueProfileResponse> getVenueById(@PathVariable Long id) {
         permissionService.checkGlobalAdminAccess();
-        String email = securityContextHelper.getCurrentUserEmail();
         Role role = securityContextHelper.getCurrentUserRole();
 
-        log.info("[VENUE] Просмотр карточки заведения {} глобальным админом: email={}, role={}",
-                id, email, role);
+        log.info("[VENUE] Просмотр карточки заведения {} глобальным админом: role={}",
+                id, role);
 
         return ResponseEntity.ok(venueProfileService.getById(id));
     }
@@ -116,5 +122,150 @@ public class VenueProfileController {
         permissionService.checkGlobalAdminOrOwnerAccess();
         venueProfileService.delete(id);
         return ResponseEntity.noContent().build();
+    }
+
+    // ==================== MANAGER/EMPLOYEE MANAGEMENT ====================
+
+    /**
+     * Назначить Manager на заведение.
+     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER.
+     */
+    @PostMapping("/{venueId}/manager")
+    @Operation(
+            summary = "Назначить Manager на заведение",
+            description = "🛡️ **Требуется авторизация.** " +
+                    "Доступ: **GLOBAL_ADMIN** или **BAR_OWNER / BREW_OWNER** (с правом на это заведение). " +
+                    "Назначает пользователя Manager указанного заведения. " +
+                    "**На одно заведение может быть назначен только ОДИН Manager.** " +
+                    "Query параметр: `userId` (UUID) — ID пользователя для назначения.",
+            tags = {ApiTags.VENUE_PROFILES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER}
+    )
+    @ApiResponse(responseCode = "200", description = "Manager успешно назначен")
+    @ApiResponse(responseCode = "409", description = "Пользователь уже назначен на это заведение")
+    public ResponseEntity<Void> assignManager(
+            @Parameter(description = "ID заведения", required = true)
+            @PathVariable Long venueId,
+            @Parameter(description = "UUID пользователя для назначения", required = true)
+            @RequestParam UUID userId) {
+        authorizationService.requireCanAssignManager(venueId);
+        
+        String externalIdStr = securityContextHelper.getCurrentExternalId();
+        UUID assignerId = parseExternalId(externalIdStr);
+
+        locationMemberService.assignManager(venueId, userId, assignerId);
+        log.info("[LOCATION_MEMBER] Manager назначен: venueId={}, userId={}", venueId, userId);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Назначить Employee на заведение.
+     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER, LOCATION_MANAGER.
+     */
+    @PostMapping("/{venueId}/employee")
+    @Operation(
+            summary = "Назначить Employee на заведение",
+            description = "🛡️ **Требуется авторизация.** " +
+                    "Доступ: **GLOBAL_ADMIN**, **BAR_OWNER / BREW_OWNER**, **LOCATION_MANAGER** (с правом на это заведение). " +
+                    "Назначает пользователя Employee указанного заведения. " +
+                    "Query параметр: `userId` (UUID) — ID пользователя для назначения.",
+            tags = {ApiTags.VENUE_PROFILES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
+    )
+    @ApiResponse(responseCode = "200", description = "Employee успешно назначен")
+    @ApiResponse(responseCode = "409", description = "Пользователь уже назначен на это заведение")
+    public ResponseEntity<Void> assignEmployee(
+            @Parameter(description = "ID заведения", required = true)
+            @PathVariable Long venueId,
+            @Parameter(description = "UUID пользователя для назначения", required = true)
+            @RequestParam UUID userId) {
+        authorizationService.requireCanAssignEmployee(venueId);
+        
+        String externalIdStr = securityContextHelper.getCurrentExternalId();
+        UUID assignerId = parseExternalId(externalIdStr);
+
+        locationMemberService.assignEmployee(venueId, userId, assignerId);
+        log.info("[LOCATION_MEMBER] Employee назначен: venueId={}, userId={}", venueId, userId);
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Снять Manager с заведения.
+     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER.
+     */
+    @DeleteMapping("/{venueId}/manager")
+    @Operation(
+            summary = "Снять Manager с заведения",
+            description = "🛡️ **Требуется авторизация.** " +
+                    "Доступ: **GLOBAL_ADMIN** или **BAR_OWNER / BREW_OWNER** (с правом на это заведение). " +
+                    "Снимает текущего Manager с указанного заведения.",
+            tags = {ApiTags.VENUE_PROFILES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER}
+    )
+    @ApiResponse(responseCode = "204", description = "Manager успешно снят")
+    public ResponseEntity<Void> removeManager(
+            @Parameter(description = "ID заведения", required = true)
+            @PathVariable Long venueId) {
+        authorizationService.requireCanAssignManager(venueId);
+        
+        locationMemberService.removeManager(venueId);
+        log.info("[LOCATION_MEMBER] Manager снят: venueId={}", venueId);
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Снять Employee с заведения.
+     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER.
+     */
+    @DeleteMapping("/{venueId}/employee")
+    @Operation(
+            summary = "Снять Employee с заведения",
+            description = "🛡️ **Требуется авторизация.** " +
+                    "Доступ: **GLOBAL_ADMIN** или **BAR_OWNER / BREW_OWNER** (с правом на это заведение). " +
+                    "Снимает текущего Employee с указанного заведения.",
+            tags = {ApiTags.VENUE_PROFILES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER}
+    )
+    @ApiResponse(responseCode = "204", description = "Employee успешно снят")
+    public ResponseEntity<Void> removeEmployee(
+            @Parameter(description = "ID заведения", required = true)
+            @PathVariable Long venueId) {
+        authorizationService.requireCanAssignManager(venueId);
+        
+        locationMemberService.removeEmployee(venueId);
+        log.info("[LOCATION_MEMBER] Employee снят: venueId={}", venueId);
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Получить список участников заведения.
+     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER, LOCATION_MANAGER, EMPLOYEE.
+     */
+    @GetMapping("/{venueId}/members")
+    @Operation(
+            summary = "Получить список участников заведения",
+            description = "🛡️ **Требуется авторизация.** " +
+                    "Доступ: **GLOBAL_ADMIN**, **BAR_OWNER / BREW_OWNER**, **LOCATION_MANAGER**, **EMPLOYEE** (с правом на это заведение). " +
+                    "Возвращает список всех Manager и Employee указанного заведения.",
+            tags = {ApiTags.VENUE_PROFILES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER, ApiTags.EMPLOYEE}
+    )
+    @ApiResponse(responseCode = "200", description = "Список участников получен")
+    public ResponseEntity<List<LocationMember>> getMembers(
+            @Parameter(description = "ID заведения", required = true)
+            @PathVariable Long venueId) {
+        authorizationService.requireVenueAccess(venueId);
+        
+        List<LocationMember> members = locationMemberService.findByVenueId(venueId);
+        return ResponseEntity.ok(members);
+    }
+
+    /**
+     * Преобразовать externalId в UUID.
+     */
+    private UUID parseExternalId(String externalId) {
+        if (externalId == null || externalId.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(externalId);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 }

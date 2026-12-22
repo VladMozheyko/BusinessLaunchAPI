@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -29,40 +30,32 @@ public interface ComboBookingRepository extends JpaRepository<ComboBooking, UUID
     List<ComboBooking> findByPhoneNumberOrderByCreatedAtDesc(String phoneNumber);
 
     /**
-     * Найти все бронирования пользователя по external user ID.
+     * Найти все бронирования пользователя по userUuid из Auth Service.
      */
-    List<ComboBooking> findByUserIdOrderByCreatedAtDesc(String userId);
+    List<ComboBooking> findByUserIdOrderByCreatedAtDesc(UUID userId);
 
     /**
-     * Подсчитать сумму гостей в активных бронированиях на дату и время.
+     * Найти все бронирования пользователя по userId.
+     * Используется для удаления/анонимизации данных пользователя (152-ФЗ).
      */
-    @Query("SELECT COALESCE(SUM(b.totalGuests), 0) FROM ComboBooking b " +
-            "WHERE b.venueId = :venueId " +
-            "AND b.status IN :statuses " +
-            "AND b.time = :time " +
-            "AND b.createdAt >= :startDate AND b.createdAt < :endDate")
-    int sumTotalGuestsByVenueAndTimeAndDate(@Param("venueId") Long venueId,
-                                            @Param("statuses") List<ComboBookingStatus> statuses,
-                                            @Param("time") java.time.LocalTime time,
-                                            @Param("startDate") LocalDate startDate,
-                                            @Param("endDate") LocalDate endDate);
+    List<ComboBooking> findByUserId(@Param("userId") UUID userId);
 
     /**
-     * Подсчитать текущее количество активных бронирований для combo на сегодня.
+     * Суммарное количество гостей в активных бронях с данным комбо на дату слота.
+     * Используется для проверки дневного лимита комбо.
      */
-    @Query("SELECT COALESCE(SUM(b.totalGuests), 0) FROM ComboBooking b " +
+    @Query("SELECT COALESCE(SUM(i.quantity), 0) FROM ComboBooking b " +
             "JOIN b.items i " +
             "WHERE i.comboId = :comboId " +
             "AND b.status IN :statuses " +
-            "AND b.createdAt >= :startDate AND b.createdAt < :endDate")
+            "AND b.date = :slotDate")
     int sumTotalGuestsByComboIdAndDate(@Param("comboId") Long comboId,
                                        @Param("statuses") List<ComboBookingStatus> statuses,
-                                       @Param("startDate") LocalDate startDate,
-                                       @Param("endDate") LocalDate endDate);
+                                       @Param("slotDate") LocalDate slotDate);
 
     /**
      * Найти все просроченные APPROVED бронирования для scheduled task.
      */
     @Query("SELECT b FROM ComboBooking b WHERE b.status = 'APPROVED' AND b.expiredAt < :now")
-    List<ComboBooking> findExpiredApprovedBookings(@Param("now") java.time.Instant now);
+    List<ComboBooking> findExpiredApprovedBookings(@Param("now") Instant now);
 }

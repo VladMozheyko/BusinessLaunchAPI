@@ -1,5 +1,6 @@
 package dev.codelad.lunchservice.entity;
 
+import dev.codelad.lunchservice.converter.EncryptedStringConverter;
 import dev.codelad.lunchservice.security.Role;
 import jakarta.persistence.*;
 import lombok.*;
@@ -42,8 +43,10 @@ public class User {
     /**
      * Email пользователя (может измениться в будущем).
      * Хранится для удобства, но НЕ используется как идентификатор.
+     * Шифруется автоматически при записи в БД (AES-256-GCM).
      */
     @Column(name = "email")
+    @Convert(converter = EncryptedStringConverter.class)
     private String email;
 
     /**

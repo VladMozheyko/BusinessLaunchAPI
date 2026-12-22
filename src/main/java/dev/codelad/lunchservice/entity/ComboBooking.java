@@ -1,11 +1,13 @@
 package dev.codelad.lunchservice.entity;
 
+import dev.codelad.lunchservice.converter.EncryptedStringConverter;
 import dev.codelad.lunchservice.enums.ComboBookingStatus;
 import dev.codelad.lunchservice.util.CancelCodeGenerator;
 import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,17 +32,23 @@ public class ComboBooking {
     private UUID id;
 
     /**
-     * ID пользователя (externalId из Auth-сервиса), который создал бронирование.
-     * Хранится как String для поддержки UUID и числовых ID.
+     * ID пользователя (userUuid из Auth-сервиса), который создал бронирование.
+     * Хранится как UUID — все пользователи LunchService приходят из Auth Service.
      */
-    @Column(name = "user_id")
-    private String userId;
+    @Column(name = "user_id", nullable = false)
+    private UUID userId;
 
     /**
      * ID заведения, к которому привязано бронирование.
      */
     @Column(name = "venue_id", nullable = false)
     private Long venueId;
+
+    /**
+     * Дата слота бронирования.
+     */
+    @Column(nullable = false)
+    private LocalDate date;
 
     /**
      * Время начала слота ланча (только время, без даты).
@@ -65,14 +73,18 @@ public class ComboBooking {
 
     /**
      * Номер телефона для отмены бронирования.
+     * Шифруется автоматически при записи в БД (AES-256-GCM).
      */
     @Column(name = "phone_number", length = 20)
+    @Convert(converter = EncryptedStringConverter.class)
     private String phoneNumber;
 
     /**
      * Имя клиента.
+     * Шифруется автоматически при записи в БД (AES-256-GCM).
      */
-    @Column(name = "customer_name", length = 255)
+    @Column(name = "customer_name")
+    @Convert(converter = EncryptedStringConverter.class)
     private String customerName;
 
     /**
@@ -90,7 +102,7 @@ public class ComboBooking {
 
     /**
      * Время, после которого бронь считается просроченной (устанавливается при APPROVED).
-     * booking.time + 40 минут.
+     * Время слота + grace period заведения.
      */
     @Column(name = "expired_at")
     private Instant expiredAt;

@@ -9,7 +9,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
-import org.springframework.context.event.EventListener;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.http.ResponseEntity;
 
 import java.util.ArrayList;
@@ -20,14 +21,19 @@ import java.util.UUID;
 
 /**
  * Слушатель событий уведомлений.
- * 
+ * <p>
  * Как работает:
  * 1. NotificationEventPublisher публикует NotificationEvent
- * 2. Этот слушатель получает событие через @EventListener
+ * 2. Этот слушатель получает событие через @TransactionalEventListener (AFTER_COMMIT) —
+ *    уведомление отправляется только если транзакция успешно закоммичена
  * 3. Метод handleNotificationEvent помечен @Async("notificationExecutor") — выполняется в dedicated thread pool
  * 4. Слушатель определяет channel и priority на основе eventType
  * 5. Отправляет запрос через NotificationFeignClient к Notification Service
- * 
+ * <p>
+ * Почему AFTER_COMMIT?
+ * - Если транзакция откатится после публикации события, push не уйдёт
+ * - Пользователь не получит уведомление о броне, которой не существует
+ * <p>
  * Почему @Async?
  * - Не блокируем основной поток обработки запроса
  * - Пользователь не ждёт, пока отправится push-уведомление
@@ -42,11 +48,11 @@ public class NotificationEventListener {
 
     /**
      * Обрабатывает событие отправки уведомления.
-     * Выполняется асинхронно в dedicated thread pool.
+     * Выполняется асинхронно после коммита транзакции.
      *
      * @param event — событие с данными уведомления
      */
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Async("notificationExecutor")
     public void handleNotificationEvent(NotificationEvent event) {
         log.info("[NOTIFICATION_LISTENER] Received event: type={}, userId={}, usrId={}", 

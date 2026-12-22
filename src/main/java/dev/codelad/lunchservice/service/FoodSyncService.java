@@ -8,6 +8,7 @@ import dev.codelad.lunchservice.entity.Dish;
 import dev.codelad.lunchservice.entity.FoodSyncStatus;
 import dev.codelad.lunchservice.entity.VenueProfile;
 import dev.codelad.lunchservice.enums.DishType;
+import dev.codelad.lunchservice.exception.ResourceNotFoundException;
 import dev.codelad.lunchservice.repository.CategoryRepository;
 import dev.codelad.lunchservice.repository.DishRepository;
 import dev.codelad.lunchservice.repository.FoodServiceFeignClient;
@@ -21,15 +22,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
  * Сервис для синхронизации категорий и блюд из Food Service (кассовый аппарат).
- * 
+ * <p>
  * Стратегия разрешения конфликтов:
  * - Если локальная категория/блюдо создано пользователем (syncedFromFood=false) → оставляем локальные данные
  * - Если категория/блюдо синхронизировано (syncedFromFood=true) → обновляем данные из Food Service
@@ -83,7 +82,8 @@ public class FoodSyncService {
 
         // Находим VenueProfile
         VenueProfile venueProfile = venueProfileRepository.findByVenueId(venueId)
-                .orElseThrow(() -> new RuntimeException("Заведение с ID: " + venueId + " не найдено"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                String.format("Заведение с ID: %d не найдено", venueId)));
 
         // Синхронизируем категории
         Map<String, Category> existingCategoriesByName = categoryRepository
@@ -131,11 +131,10 @@ public class FoodSyncService {
             }
         }
 
-        // Синхронизируем блюда
+        // Синхронизируем блюда — загружаем только для конкретного venue с EAGER category
         Map<String, Dish> existingDishesByName = dishRepository
-                .findAll()
+                .findByVenueIdWithCategory(venueId)
                 .stream()
-                .filter(d -> d.getCategory() != null && d.getCategory().getVenueProfile().getVenueId().equals(venueId))
                 .collect(Collectors.toMap(
                         d -> d.getName().toLowerCase(),
                         d -> d,
@@ -302,9 +301,10 @@ public class FoodSyncService {
     private Dish createDishFromFoodService(Long venueId, FoodServiceDishDTO dishDTO) {
         // Находим VenueProfile
         VenueProfile venueProfile = venueProfileRepository.findByVenueId(venueId)
-                .orElseThrow(() -> new RuntimeException("Заведение с ID: " + venueId + " не найдено"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                String.format("Заведение с ID: %d не найдено", venueId)));
 
-        // Находим категорию по имени
+        // Находим категорию: сначала пытаемся найти по имени (из categoryId, который содержит name из Food Service)
         List<Category> categories = categoryRepository.findByVenueProfile(venueProfile);
         Category category = categories.stream()
                 .filter(c -> c.getName().equals(dishDTO.getCategoryId()))
@@ -312,7 +312,9 @@ public class FoodSyncService {
                 .orElse(null);
 
         if (category == null) {
-            log.warn("Категория не найдена для блюда {}: {}", dishDTO.getName(), dishDTO.getCategoryId());
+            log.warn("Категория не найдена для блюда {}: категория '{}' не существует в venue {}. " +
+                    "Убедитесь, что категории синхронизированы перед блюдами.",
+                    dishDTO.getName(), dishDTO.getCategoryId(), venueId);
             return null;
         }
 
@@ -322,7 +324,7 @@ public class FoodSyncService {
                 .weight(dishDTO.getWeight() != null ? dishDTO.getWeight() : 0)
                 .weightUnit(dishDTO.getWeightUnit() != null ? dishDTO.getWeightUnit() : "г")
                 .price(dishDTO.getPrice() != null ? dishDTO.getPrice() : 0)
-                .isAvailable(dishDTO.getAvailable() != null ? dishDTO.getAvailable() : false)
+                .isAvailable(dishDTO.getAvailable() != null && dishDTO.getAvailable())
                 .dishType(parseDishType(dishDTO.getDishType()))
                 .hidden(true)
                 .syncedFromFood(true)

@@ -17,6 +17,10 @@ public final class Messages {
             "Можно подтвердить только бронирование в статусе PENDING. Текущий статус: %s";
     public static final String COMPLETE_APPROVED_ONLY =
             "Можно выполнить только бронирование в статусе APPROVED. Текущий статус: %s";
+    public static final String CANCEL_PENDING_OR_APPROVED_ONLY =
+            "Бронирование можно отменить только из статусов PENDING или APPROVED. Текущий статус: %s";
+    public static final String NO_SHOW_NOT_ALLOWED_FOR_STATUS =
+            "Нельзя отметить как NO_SHOW бронирование со статусом %s";
     public static final String ACCESS_DENIED = "У вас нет доступа к этому бронированию";
 
     // ==================== Combo Booking Messages ====================

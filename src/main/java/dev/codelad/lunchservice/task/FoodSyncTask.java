@@ -1,6 +1,5 @@
 package dev.codelad.lunchservice.task;
 
-import dev.codelad.lunchservice.entity.Category;
 import dev.codelad.lunchservice.repository.CategoryRepository;
 import dev.codelad.lunchservice.service.FoodSyncService;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Scheduled task для автоматической синхронизации меню из Food Service.
  * Запускается раз в 24 часа в ночное время (03:00 AM).
- * 
+ * <p>
  * Логика:
  * 1. Найти все заведения с синхронизированными категориями
  * 2. Для каждого заведения запустить синхронизацию
@@ -44,12 +43,8 @@ public class FoodSyncTask {
         log.info("[FOOD_SYNC_SCHEDULED] Запуск автоматической синхронизации всех заведений");
 
         try {
-            // Находим все venueId с синхронизированными категориями
-            List<Long> venueIds = categoryRepository.findAll().stream()
-                    .filter(c -> Boolean.TRUE.equals(c.getSyncedFromFood()))
-                    .map(c -> c.getVenueProfile().getVenueId())
-                    .distinct()
-                    .toList();
+            // Находим все venueId с синхронизированными категориями (без загрузки всей таблицы)
+            List<Long> venueIds = categoryRepository.findDistinctVenueIdsWithSyncedCategories();
 
             if (venueIds.isEmpty()) {
                 log.info("[FOOD_SYNC_SCHEDULED] Нет заведений для синхронизации");

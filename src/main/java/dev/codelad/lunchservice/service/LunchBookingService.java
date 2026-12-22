@@ -2,13 +2,11 @@ package dev.codelad.lunchservice.service;
 
 import dev.codelad.lunchservice.constant.Messages;
 import dev.codelad.lunchservice.dto.request.CreateLunchBookingRequest;
+import dev.codelad.lunchservice.dto.response.NoShowStatsResponse;
 import dev.codelad.lunchservice.entity.*;
 import dev.codelad.lunchservice.enums.BookingStatus;
-import dev.codelad.lunchservice.enums.NotificationEventType;
 import dev.codelad.lunchservice.exception.BookingConflictException;
 import dev.codelad.lunchservice.exception.ResourceNotFoundException;
-import dev.codelad.lunchservice.exception.ValidationException;
-import dev.codelad.lunchservice.listener.NotificationEventPublisher;
 import dev.codelad.lunchservice.repository.DishRepository;
 import dev.codelad.lunchservice.repository.LunchBookingRepository;
 import dev.codelad.lunchservice.repository.UserRepository;
@@ -22,12 +20,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 @Slf4j
 @Service
@@ -39,45 +40,52 @@ public class LunchBookingService {
     private final VenueProfileRepository venueProfileRepository;
     private final VenueScheduleRepository venueScheduleRepository;
     private final SecurityContextHelper securityContextHelper;
-    private final NotificationEventPublisher notificationEventPublisher;
+    private final NotificationService notificationService;
     private final UserRepository userRepository;
+    private final VenueSettingsService venueSettingsService;
 
     @Transactional
     public LunchBooking createLunchBooking(CreateLunchBookingRequest request) {
         // 1. Проверка существования заведения
         var venue = validateVenue(request.getVenueId());
 
-        // 2. Проверка рабочего времени заведения на выбранный день и время
-        VenueScheduleUtils.checkVenueSchedule(venueScheduleRepository, venue.getId(), request.getTime());
+        // 2. Проверка рабочего времени заведения на выбранную дату и время
+        VenueScheduleUtils.checkVenueSchedule(
+                venueScheduleRepository, venue.getId(), request.getDate(), request.getTime());
 
         // 3. Валидация позиций и создание сущностей
         List<LunchOrderItem> items = new ArrayList<>();
         int totalGuests = 0;
+        Map<UUID, Integer> requestedPerDish = new HashMap<>();
 
         for (CreateLunchBookingRequest.OrderItemDto itemDto : request.getItems()) {
             LunchOrderItem item = processOrderItem(itemDto);
             items.add(item);
             totalGuests += itemDto.getQuantity();
+            requestedPerDish.merge(itemDto.getDishId(), itemDto.getQuantity(), Integer::sum);
         }
 
         // 4. Проверка общего количества гостей
         validateTotalGuests(totalGuests);
 
-        // 5. Создание бронирования
+        // 5. Проверка лимитов блюд (резерв по активным броням на дату слота)
+        validateDishLimits(requestedPerDish, request.getDate());
+
+        // 6. Создание бронирования
         LunchBooking booking = buildBooking(request, venue, items);
 
         LunchBooking saved = lunchBookingRepository.save(booking);
-        log.info("[LUNCH_BOOKING_CREATED] Бронирование {} создано: venue={}, time={}, guests={}",
-                saved.getId(), request.getVenueId(), request.getTime(), totalGuests);
+        log.info("[LUNCH_BOOKING_CREATED] Бронирование {} создано: venue={}, date={}, time={}, guests={}",
+                saved.getId(), request.getVenueId(), request.getDate(), request.getTime(), totalGuests);
 
-        // Отправляем push-уведомление пользователю
-        sendBookingCreatedNotification(saved, venue.getName());
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendBookingCreatedNotificationAsync(saved, venue.getName());
 
         return saved;
     }
 
     /**
-     * Проверить существование заве��ения.
+     * Проверить существование заведения.
      */
     private VenueProfile validateVenue(Long venueId) {
         return venueProfileRepository.findById(venueId)
@@ -132,6 +140,35 @@ public class LunchBookingService {
     }
 
     /**
+     * Проверить суточный лимит блюд: уже зарезервированное количество
+     * в активных бронях (PENDING/APPROVED) на дату слота + запрашиваемое
+     * не должно превышать dish.quantity. Отменённые и завершённые брони
+     * лимит не занимают.
+     * <p>
+     * ВАЖНО: Этот метод вызывается внутри @Transactional с изоляцией READ_COMMITTED,
+     * но с блокировкой dish через findByIdForUpdate для предотвращения race condition.
+     */
+    private void validateDishLimits(Map<UUID, Integer> requestedPerDish, LocalDate slotDate) {
+        for (Map.Entry<UUID, Integer> entry : requestedPerDish.entrySet()) {
+            // Блокируем строку блюда для предотвращения race condition
+            Dish dish = dishRepository.findByIdForUpdate(entry.getKey());
+            if (dish == null || dish.getQuantity() == null || dish.getQuantity() < 0) {
+                continue; // лимит не задан
+            }
+
+            int reserved = lunchBookingRepository.sumQuantityByDishIdAndDate(
+                    entry.getKey(), List.of(BookingStatus.PENDING, BookingStatus.APPROVED), slotDate);
+
+            int requested = entry.getValue();
+            if (reserved + requested > dish.getQuantity()) {
+                int available = Math.max(0, dish.getQuantity() - reserved);
+                throw new BookingConflictException(
+                        String.format(Messages.DISH_QUANTITY_LIMIT, available, dish.getName()));
+            }
+        }
+    }
+
+    /**
      * Проверить количество позиции.
      */
     private void validateItemQuantity(int quantity) {
@@ -164,25 +201,24 @@ public class LunchBookingService {
     }
 
     /**
-     * Проверить вместимость заведения.
-     */
-    /**
      * Построить бронирование.
      */
     private LunchBooking buildBooking(
             CreateLunchBookingRequest request, VenueProfile venue, List<LunchOrderItem> items) {
 
         // Получаем текущий noShowCount для пользователя
-        Integer currentNoShowCount = 0;
+        int currentNoShowCount = 0;
         String externalIdStr = securityContextHelper.getCurrentExternalId();
+        UUID userId = parseExternalId(externalIdStr);
         var userOpt = userRepository.findByExternalId(externalIdStr);
         if (userOpt.isPresent()) {
             currentNoShowCount = userOpt.get().getNoShowCount() != null ? userOpt.get().getNoShowCount() : 0;
         }
 
         LunchBooking booking = LunchBooking.builder()
-                .userId(externalIdStr)
+                .userId(userId)
                 .venue(venue)
+                .date(request.getDate())
                 .time(request.getTime())
                 .status(BookingStatus.PENDING)
                 .items(items)
@@ -220,8 +256,8 @@ public class LunchBookingService {
 
         log.info("[LUNCH_BOOKING_CANCELLED] Бронирование {} отменено по коду: {}", cancelled.getId(), cancelCode);
 
-        // Отправляем push-уведомление пользователю
-        sendBookingCancelledNotification(cancelled, cancelled.getVenue().getName());
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendBookingCancelledNotificationAsync(cancelled, cancelled.getVenue().getName());
 
         return cancelled;
     }
@@ -241,7 +277,7 @@ public class LunchBookingService {
 
         if (bookingOpt.isEmpty()) {
             throw new ResourceNotFoundException(
-                    "Бронирование с кодом отмены '" + cancelCode + "' не найдено");
+                    String.format(Messages.CANCEL_BOOKING_NOT_FOUND, cancelCode));
         }
 
         LunchBooking booking = bookingOpt.get();
@@ -254,11 +290,10 @@ public class LunchBookingService {
 
         LunchBooking cancelled = cancelBooking(booking);
 
-        log.info("[LUNCH_BOOKING_CANCELLED] Бронирование {} отменено по коду и телефону: {}, phone={}",
-                cancelled.getId(), cancelCode, phoneNumber);
+        log.info("[LUNCH_BOOKING_CANCELLED] Бронирование {} отменено по коду и телефону: {}", cancelled.getId(), cancelCode);
 
-        // Отправляем push-уведомление пользователю
-        sendBookingCancelledNotification(cancelled, cancelled.getVenue().getName());
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendBookingCancelledNotificationAsync(cancelled, cancelled.getVenue().getName());
 
         return cancelled;
     }
@@ -288,23 +323,27 @@ public class LunchBookingService {
         }
 
         booking.setStatus(BookingStatus.APPROVED);
-        // Устанавливаем время истечения: booking.time + 40 минут
-        java.time.LocalDateTime expiredAtDateTime = java.time.LocalDateTime.of(
-                java.time.LocalDate.now(),
-                booking.getTime()
-        ).plusMinutes(40);
-        booking.setExpiredAt(expiredAtDateTime.toInstant(
-                java.time.ZoneOffset.systemDefault().getRules().getOffset(expiredAtDateTime)
-        ));
+        // Устанавливаем время истечения: время слота + grace period заведения
+        booking.setExpiredAt(calculateExpiredAt(booking));
         LunchBooking approved = lunchBookingRepository.save(booking);
 
-        log.info("[LUNCH_BOOKING_APPROVED] Бронирование {} подтверждено: venue={}, time={}",
-                approved.getId(), approved.getVenue().getId(), approved.getTime());
+        log.info("[LUNCH_BOOKING_APPROVED] Бронирование {} подтверждено: venue={}, date={}, time={}",
+                approved.getId(), approved.getVenue().getId(), approved.getDate(), approved.getTime());
 
-        // Отправляем push-уведомление пользователю
-        sendBookingApprovedNotification(approved, approved.getVenue().getName());
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendBookingApprovedNotificationAsync(approved, approved.getVenue().getName());
 
         return approved;
+    }
+
+    /**
+     * Рассчитать время истечения брони: время слота на дату слота
+     * + noShowGracePeriodMinutes заведения (по умолчанию 20 минут).
+     */
+    private Instant calculateExpiredAt(LunchBooking booking) {
+        int graceMinutes = venueSettingsService.getNoShowGracePeriodMinutes(booking.getVenue().getVenueId());
+        LocalDateTime slot = LocalDateTime.of(booking.getDate(), booking.getTime());
+        return slot.plusMinutes(graceMinutes).toInstant(ZoneOffset.UTC);
     }
 
     /**
@@ -337,8 +376,8 @@ public class LunchBookingService {
         log.info("[LUNCH_BOOKING_COMPLETED] Бронирование {} выполнено: venue={}, time={}",
                 completed.getId(), completed.getVenue().getId(), completed.getTime());
 
-        // Отправляем push-уведомление пользователю
-        sendBookingCompletedNotification(completed, completed.getVenue().getName());
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendBookingCompletedNotificationAsync(completed, completed.getVenue().getName());
 
         return completed;
     }
@@ -364,7 +403,7 @@ public class LunchBookingService {
 
         if (booking.getStatus() != BookingStatus.PENDING && booking.getStatus() != BookingStatus.APPROVED) {
             throw new BookingConflictException(
-                    String.format("Бронирование можно отменить только из статусов PENDING или APPROVED. Текущий статус: %s", booking.getStatus()));
+                    String.format(Messages.CANCEL_PENDING_OR_APPROVED_ONLY, booking.getStatus()));
         }
 
         LunchBooking cancelled = cancelBooking(booking);
@@ -372,8 +411,8 @@ public class LunchBookingService {
         log.info("[LUNCH_BOOKING_CANCELLED_BY_ADMIN] Бронирование {} отменено админом: venue={}, time={}",
                 cancelled.getId(), cancelled.getVenue().getId(), cancelled.getTime());
 
-        // Отправляем push-уведомление пользователю
-        sendBookingCancelledByAdminNotification(cancelled, cancelled.getVenue().getName());
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendBookingCancelledByAdminNotificationAsync(cancelled, cancelled.getVenue().getName());
 
         return cancelled;
     }
@@ -385,7 +424,8 @@ public class LunchBookingService {
     @Transactional(readOnly = true)
     public List<LunchBooking> getUserBookings() {
         String externalIdStr = securityContextHelper.getCurrentExternalId();
-        List<LunchBooking> bookings = lunchBookingRepository.findByUserIdOrderByCreatedAtDesc(externalIdStr);
+        UUID userId = parseExternalId(externalIdStr);
+        List<LunchBooking> bookings = lunchBookingRepository.findByUserIdWithVenueAndItemsOrderByCreatedAtDesc(userId);
         log.info("[USER_BOOKINGS] Получены бронирования для пользователя {}: {} шт.",
                 externalIdStr, bookings.size());
         return bookings;
@@ -401,7 +441,7 @@ public class LunchBookingService {
      */
     @Transactional(readOnly = true)
     public LunchBooking getBookingById(java.util.UUID bookingId) {
-        var bookingOpt = lunchBookingRepository.findById(bookingId);
+        var bookingOpt = lunchBookingRepository.findByIdWithVenueAndItems(bookingId);
 
         if (bookingOpt.isEmpty()) {
             throw new ResourceNotFoundException(
@@ -411,14 +451,10 @@ public class LunchBookingService {
         LunchBooking booking = bookingOpt.get();
 
         // Проверка: пользователь может видеть только свои бронирования
-        var currentUser = securityContextHelper.getCurrentUser();
-        boolean isAdmin = currentUser.getAuthorities().stream()
-                .anyMatch(a -> Objects.requireNonNull(a.getAuthority()).startsWith("ROLE_GLOBAL_ADMIN") ||
-                               a.getAuthority().startsWith("ROLE_BAR_OWNER") ||
-                               a.getAuthority().startsWith("ROLE_BREW_OWNER") ||
-                               a.getAuthority().startsWith("ROLE_LOCATION_MANAGER"));
+        boolean isAdmin = securityContextHelper.isAdmin() || securityContextHelper.isOwner();
+        UUID currentUserId = parseExternalId(securityContextHelper.getCurrentExternalId());
 
-        if (!isAdmin && !booking.getUserId().equals(currentUser.getUserId())) {
+        if (!isAdmin && !booking.getUserId().equals(currentUserId)) {
             throw new BookingConflictException(Messages.ACCESS_DENIED);
         }
 
@@ -461,14 +497,14 @@ public class LunchBookingService {
 
         if (booking.getStatus() == BookingStatus.COMPLETED || booking.getStatus() == BookingStatus.CANCELLED) {
             throw new BookingConflictException(
-                    String.format("Нельзя отметить как NO_SHOW бронирование со статусом %s", booking.getStatus()));
+                    String.format(Messages.NO_SHOW_NOT_ALLOWED_FOR_STATUS, booking.getStatus()));
         }
 
         booking.setStatus(BookingStatus.NO_SHOW);
 
         // Increment noShowCount для пользователя
         if (booking.getUserId() != null) {
-            var userOpt = userRepository.findByExternalId(booking.getUserId());
+            var userOpt = userRepository.findByExternalId(booking.getUserId().toString());
             if (userOpt.isPresent()) {
                 User user = userOpt.get();
                 user.setNoShowCount((user.getNoShowCount() != null ? user.getNoShowCount() : 0) + 1);
@@ -482,138 +518,112 @@ public class LunchBookingService {
         return marked;
     }
 
+    // ==================== Статистика неявок ====================
+
+    /**
+     * Получить статистику неявок пользователя.
+     * Возвращает:
+     * - Общее количество неявок (из User.noShowCount)
+     * - Список всех бронирований со статусом NO_SHOW
+     * <p>
+     * Только для администраторов.
+     *
+     * @param userId UUID пользователя
+     * @return статистика неявок
+     * @throws ResourceNotFoundException если пользователь не найден
+     */
+    @Transactional(readOnly = true)
+    public NoShowStatsResponse getNoShowStats(UUID userId) {
+        // 1. Найти пользователя
+        var userOpt = userRepository.findById(userId);
+        if (userOpt.isEmpty()) {
+            throw new ResourceNotFoundException(
+                    String.format("Пользователь не найден: %s", userId));
+        }
+        User user = userOpt.get();
+
+        // 2. Найти все NO_SHOW бронирования с EAGER loading venue
+        List<LunchBooking> noShowBookings = lunchBookingRepository.findByUserIdAndNoShow(userId);
+
+        // 3. Преобразовать в response
+        List<NoShowStatsResponse.LunchBookingNoShowResponse> noShowResponses = noShowBookings.stream()
+                .map(NoShowStatsResponse.LunchBookingNoShowResponse::from)
+                .toList();
+
+        log.info("[NO_SHOW_STATS] Получена статистика для пользователя {}: noShowCount={}",
+                userId, user.getNoShowCount());
+
+        return NoShowStatsResponse.from(user, noShowResponses);
+    }
+
     // ==================== Методы для отправки уведомлений ====================
 
     /**
-     * Отправляет уведомление о создании брони.
+     * Отправить уведомление о создании брони (асинхронно, вне транзакции).
      */
-    private void sendBookingCreatedNotification(LunchBooking booking, String venueName) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("venue", venueName);
-            templateData.put("bookingId", booking.getId().toString());
-            templateData.put("time", booking.getTime().toString());
-            templateData.put("guests", String.valueOf(booking.getTotalGuests()));
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.BOOKING_CREATED,
-                    "Бронь создана",
-                    "Ваша бронь в " + venueName + " создана. Время: " + booking.getTime() + ", гостей: " + booking.getTotalGuests(),
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send booking created notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendBookingCreatedNotificationAsync(LunchBooking booking, String venueName) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendBookingCreated(userId, externalId, venueName,
+                booking.getId().toString(), booking.getTotalGuests());
     }
 
     /**
-     * Отправляет уведомление об отмене брони.
+     * Отправить уведомление об отмене брони (асинхронно, вне транзакции).
      */
-    private void sendBookingCancelledNotification(LunchBooking booking, String venueName) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("venue", venueName);
-            templateData.put("bookingId", booking.getId().toString());
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.BOOKING_CANCELLED,
-                    "Бронь отменена",
-                    "Ваша бронь в " + venueName + " отменена.",
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send booking cancelled notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendBookingCancelledNotificationAsync(LunchBooking booking, String venueName) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendBookingCancelled(userId, externalId, venueName, booking.getId().toString());
     }
 
     /**
-     * Отправляет уведомление об отмене брони администратором.
+     * Отправить уведомление об отмене брони админом (асинхронно, вне транзакции).
      */
-    private void sendBookingCancelledByAdminNotification(LunchBooking booking, String venueName) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("venue", venueName);
-            templateData.put("bookingId", booking.getId().toString());
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.BOOKING_CANCELLED_BY_ADMIN,
-                    "Бронь отменена админом",
-                    "Ваша бронь в " + venueName + " отменена администратором.",
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send booking cancelled by admin notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendBookingCancelledByAdminNotificationAsync(LunchBooking booking, String venueName) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendBookingCancelledByAdmin(userId, externalId, venueName, booking.getId().toString());
     }
 
     /**
-     * Отправляет уведомление об одобрении брони.
+     * Отправить уведомление об одобрении брони (асинхронно, вне транзакции).
      */
-    private void sendBookingApprovedNotification(LunchBooking booking, String venueName) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("venue", venueName);
-            templateData.put("bookingId", booking.getId().toString());
-            templateData.put("time", booking.getTime().toString());
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.BOOKING_APPROVED,
-                    "Бронь одобрена",
-                    "Ваша бронь в " + venueName + " одобрена. Время: " + booking.getTime(),
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send booking approved notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendBookingApprovedNotificationAsync(LunchBooking booking, String venueName) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendBookingApproved(userId, externalId, venueName, booking.getId().toString());
     }
 
     /**
-     * Отправляет уведомление о завершении брони.
+     * Отправить уведомление о завершении брони (асинхронно, вне транзакции).
      */
-    private void sendBookingCompletedNotification(LunchBooking booking, String venueName) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("venue", venueName);
-            templateData.put("bookingId", booking.getId().toString());
+    private void sendBookingCompletedNotificationAsync(LunchBooking booking, String venueName) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendBookingCompleted(userId, externalId, venueName, booking.getId().toString());
+    }
 
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.BOOKING_COMPLETED,
-                    "Бронь завершена",
-                    "Ваша бронь в " + venueName + " завершена. Спасибо, что пришли!",
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send booking completed notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
+    /**
+     * Преобразовать externalId в UUID.
+     * externalId может быть UUID (из Auth Service) или числовым ID (из Bar Auth).
+     * Для числовых ID ищет User по externalId и возвращает user.getId().
+     */
+    private UUID parseExternalId(String externalId) {
+        if (externalId == null || externalId.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(externalId);
+        } catch (IllegalArgumentException e) {
+            // Не UUID — вероятно, числовой ID из Bar Auth
+            // Ищем User по externalId и возвращаем его UUID
+            var userOpt = userRepository.findByExternalId(externalId);
+            if (userOpt.isPresent()) {
+                return userOpt.get().getId();
+            }
+            log.warn("[PARSE_EXTERNAL_ID] User не найден для externalId: {}", externalId);
+            return null;
         }
     }
 }

@@ -1,8 +1,8 @@
 package dev.codelad.lunchservice.controller;
 
 
-import dev.codelad.lunchservice.config.ProfileUtil;
 import dev.codelad.lunchservice.config.SecurityProperties;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import dev.codelad.lunchservice.config.swagger.ApiTags;
 import io.jsonwebtoken.Jwts;
 import io.swagger.v3.oas.annotations.Operation;
@@ -15,7 +15,6 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -68,6 +67,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequestMapping("/api/test-auth")
 @RequiredArgsConstructor
 @Tag(name = ApiTags.AUTH, description = ApiTags.AUTH_DESC)
+@ConditionalOnProperty(name = "spring.profiles.active", havingValue = "dev", matchIfMissing = true)
 public class TestAuthController {
 
     private final SecurityProperties securityProperties;
@@ -115,26 +115,18 @@ public class TestAuthController {
                     "<b>Refresh token:</b> 30 дней (2592000 сек)"
     )
     @ApiResponse(responseCode = "200", description = "Токены успешно сгенерированы")
-    @ApiResponse(responseCode = "503", description = "Недоступно в production")
     public ResponseEntity<AuthServiceResponse> getAuthServiceToken(
             @Parameter(
                     description = "Email пользователя для аутентификации",
                     required = true,
-                    example = "admin@beer.com",
-                    allowEmptyValue = false
+                    example = "admin@beer.com"
             )
             @RequestParam @Schema(
                     description = "Email пользователя (UUID фиксированные)",
                     allowableValues = {"admin@beer.com", "user1@beer.com", "user2@beer.com", "user3@beer.com"},
                     example = "user1@beer.com",
-                    required = true
+                    nullable = false
             ) String email) {
-        
-        if (!isDevOrLocalProfile()) {
-            log.warn("TestAuthController недоступен в production профиле: {}", ProfileUtil.getActiveProfile());
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(new AuthServiceResponse("ERROR: Authentication not available in production"));
-        }
 
         if (!isValidAuthUser(email)) {
             log.warn("Недопустимый email для Auth Service: {}", email);
@@ -207,7 +199,6 @@ public class TestAuthController {
                     "<b>Refresh token:</b> 30 дней (2592000 сек)"
     )
     @ApiResponse(responseCode = "200", description = "Токены успешно сгенерированы")
-    @ApiResponse(responseCode = "503", description = "Недоступно в production")
     public ResponseEntity<BarAuthServiceResponse> getBarAuthServiceToken(
             @Parameter(
                     description = "Тип пользователя для аутентификации",
@@ -218,14 +209,8 @@ public class TestAuthController {
                     description = "Тип пользователя",
                     allowableValues = {"bar", "brew", "admin"},
                     example = "bar",
-                    required = true
+                    nullable = false
             ) String userType) {
-        
-        if (!isDevOrLocalProfile()) {
-            log.warn("TestAuthController недоступен в production профиле: {}", ProfileUtil.getActiveProfile());
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(new BarAuthServiceResponse("ERROR: Authentication not available in production"));
-        }
 
         if (!isValidBarAuthUserType(userType)) {
             log.warn("Недопустимый userType для Bar Auth Service: {}", userType);
@@ -273,11 +258,6 @@ public class TestAuthController {
                     allowableValues = {"bar", "brew", "admin"},
                     example = "bar"
             ) String userType) {
-        
-        if (!isDevOrLocalProfile()) {
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(new BarAuthServiceResponse("ERROR: Authentication not available in production"));
-        }
 
         if (!isValidBarAuthUserType(userType)) {
             return ResponseEntity.badRequest()
@@ -311,30 +291,22 @@ public class TestAuthController {
         Instant expiry = now.minusSeconds(3600); // истёк 1 час назад
 
         return Jwts.builder()
-                .setSubject(userId.toString())
+                .subject(userId.toString())
                 .claim("user_id", userId)
                 .claim("user_type", claims.userType)
                 .claim("bar_id", claims.barId)
                 .claim("brew_id", claims.brewId)
                 .claim("iss", "admin.center.beer")
                 .claim("aud", "admin.center.beer.consumer")
-                .setIssuedAt(java.util.Date.from(now.minusSeconds(3600)))
-                .setExpiration(java.util.Date.from(expiry))
+                .issuedAt(java.util.Date.from(now.minusSeconds(3600)))
+                .expiration(java.util.Date.from(expiry))
                 .signWith(key)
                 .compact();
     }
 
     // ==================== Helpers ====================
 
-    /**
-     * Проверка, что активен Dev или Local профиль.
-     */
-    private boolean isDevOrLocalProfile() {
-        String profile = ProfileUtil.getActiveProfile();
-        return "dev".equalsIgnoreCase(profile)
-                || "local".equalsIgnoreCase(profile)
-                || "default".equalsIgnoreCase(profile);
-    }
+
 
     /**
      * Валидация email для Auth Service.
@@ -370,12 +342,12 @@ public class TestAuthController {
         Instant expiry = now.plusSeconds(900); // 15 минут
 
         return Jwts.builder()
-                .setSubject(email) // sub = email
+                .subject(email) // sub = email
                 .claim("role", role) // ROLE_ADMIN, ROLE_USER
                 .claim("userUuid", userUuid.toString())
                 .claim("deviceId", deviceId)
-                .setIssuedAt(java.util.Date.from(now))
-                .setExpiration(java.util.Date.from(expiry))
+                .issuedAt(java.util.Date.from(now))
+                .expiration(java.util.Date.from(expiry))
                 .signWith(key)
                 .compact();
     }
@@ -390,15 +362,15 @@ public class TestAuthController {
         Instant expiry = now.plusSeconds(900); // 15 минут
 
         return Jwts.builder()
-                .setSubject(userId.toString())
+                .subject(userId.toString())
                 .claim("user_id", userId)
                 .claim("user_type", claims.userType)
                 .claim("bar_id", claims.barId)
                 .claim("brew_id", claims.brewId)
                 .claim("iss", "admin.center.beer")
                 .claim("aud", "admin.center.beer.consumer")
-                .setIssuedAt(java.util.Date.from(now))
-                .setExpiration(java.util.Date.from(expiry))
+                .issuedAt(java.util.Date.from(now))
+                .expiration(java.util.Date.from(expiry))
                 .signWith(key)
                 .compact();
     }

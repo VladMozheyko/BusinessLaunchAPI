@@ -32,4 +32,12 @@ public interface CategoryRepository extends JpaRepository<Category, Long> {
     List<Category> findByVenueProfileWithDishesAndIncludeHidden(
             @Param("venueProfile") VenueProfile venueProfile,
             @Param("includeHidden") boolean includeHidden);
+
+    /**
+     * Найти уникальные venueId с синхронизированными категориями.
+     * Используется для scheduled sync без загрузки всей таблицы.
+     */
+    @Query("SELECT DISTINCT c.venueProfile.venueId FROM Category c " +
+           "WHERE c.syncedFromFood = true")
+    List<Long> findDistinctVenueIdsWithSyncedCategories();
 }

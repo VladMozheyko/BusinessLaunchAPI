@@ -5,6 +5,7 @@ import dev.codelad.lunchservice.entity.VenueSchedule;
 import dev.codelad.lunchservice.exception.BookingConflictException;
 import dev.codelad.lunchservice.repository.VenueScheduleRepository;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
@@ -18,19 +19,21 @@ public final class VenueScheduleUtils {
     }
 
     /**
-     * Проверить, что заведение работает в выбранное время.
+     * Проверить, что заведение работает в выбранную дату и время.
      *
      * @param venueScheduleRepository репозиторий расписания
      * @param venueId ID заведения
+     * @param date дата слота
      * @param time время проверки
      * @throws BookingConflictException если заведение не работает в это время
      */
     public static void checkVenueSchedule(
             VenueScheduleRepository venueScheduleRepository,
             Long venueId,
+            LocalDate date,
             LocalTime time) {
 
-        VenueSchedule.DayOfWeek dayOfWeek = DayOfWeekConverter.toVenueDayOfWeek(java.time.DayOfWeek.from(time));
+        VenueSchedule.DayOfWeek dayOfWeek = DayOfWeekConverter.toVenueDayOfWeek(date.getDayOfWeek());
 
         List<VenueSchedule> schedules = venueScheduleRepository.findByVenueProfileIdAndDayOfWeek(venueId, dayOfWeek);
 

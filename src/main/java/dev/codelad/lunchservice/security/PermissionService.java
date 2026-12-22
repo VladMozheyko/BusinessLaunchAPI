@@ -1,15 +1,14 @@
 package dev.codelad.lunchservice.security;
 
 import dev.codelad.lunchservice.exception.ForbiddenAccessException;
+import dev.codelad.lunchservice.service.AuthorizationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-
-import java.util.UUID;
 
 /**
  * Сервис для проверки прав доступа.
  * Заменяет @PreAuthorize — вся логика авторизации здесь.
- * 
+ * <p>
  * Примеры использования:
  * - checkOwnerAccess(authenticatedUser) — проверка BAR_OWNER/BREW_OWNER
  * - checkGlobalAdminAccess(authenticatedUser) — проверка GLOBAL_ADMIN
@@ -21,13 +20,13 @@ import java.util.UUID;
 public class PermissionService {
 
     private final SecurityContextHelper securityContextHelper;
+    private final AuthorizationService authorizationService;
 
     /**
      * Проверить что пользователь является GLOBAL_ADMIN.
      * Выбрасывает ForbiddenAccessException если нет доступа.
      */
     public void checkGlobalAdminAccess() {
-        AuthenticatedUser user = securityContextHelper.getCurrentUser();
         if (!securityContextHelper.hasRole(Role.ROLE_GLOBAL_ADMIN)) {
             throw new ForbiddenAccessException("Доступен только для GLOBAL_ADMIN");
         }
@@ -80,39 +79,22 @@ public class PermissionService {
 
     /**
      * Проверить что пользователь является менеджером указанного заведения.
-     * Выбрасывает ForbiddenAccessException если нет доступа.
+     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER (свой venueId), LOCATION_MANAGER (назначенный venueId).
      */
     public void checkManagerAccess(Long venueId) {
-        AuthenticatedUser user = securityContextHelper.getCurrentUser();
-        String externalIdStr = user.getExternalId();
-        
-        // TODO: Здесь будет проверка через VenueMemberRepository
-        // VenueMember member = venueMemberRepository.findByVenueIdAndUserId(venueId, userId);
-        // if (member == null || !"MANAGER".equals(member.getRoleType())) {
-        //     throw new ForbiddenAccessException("Вы не являетесь менеджером этого заведения");
-        // }
-        
-        // Временная заглушка — пока пропускаем всех
-        if (venueId == null) {
-            throw new ForbiddenAccessException("venueId не указан");
+        if (!authorizationService.hasVenueAccess(venueId)) {
+            throw new ForbiddenAccessException("Доступен только для GLOBAL_ADMIN, BAR/BREW_OWNER или LOCATION_MANAGER");
         }
     }
 
     /**
      * Проверить что пользователь является владельцем или менеджером заведения.
-     * Для Bar Auth пользователей venueProfile может быть null (lazy init).
-     * Используем user.getVenueId() для проверки.
+     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER (свой venueId), LOCATION_MANAGER/EMPLOYEE (назначенный venueId).
      */
     public void checkVenueAccess(Long venueId) {
-        AuthenticatedUser user = securityContextHelper.getCurrentUser();
-        
-        // Владелец (BAR_OWNER/BREW_OWNER) автоматически имеет доступ к своему venueId
-        if (user.isOwner() && venueId.equals(user.getVenueId())) {
-            return;
+        if (!authorizationService.hasVenueAccess(venueId)) {
+            throw new ForbiddenAccessException("У вас нет доступа к заведению " + venueId);
         }
-        
-        // Менеджер проверяется отдельно
-        checkManagerAccess(venueId);
     }
 
     /**

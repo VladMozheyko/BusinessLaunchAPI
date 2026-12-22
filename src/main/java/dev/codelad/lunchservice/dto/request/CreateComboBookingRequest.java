@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
@@ -18,6 +19,9 @@ public class CreateComboBookingRequest {
     // Getters and Setters
     @NotNull(message = "ID заведения не может быть пустым")
     private Long venueId;
+
+    @NotNull(message = "Дата не может быть пустой")
+    private LocalDate date;
 
     @NotNull(message = "Время не может быть пустым")
     private LocalTime time;

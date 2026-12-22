@@ -9,7 +9,7 @@
 ### Ключевые возможности
 
 - **Управление меню** — CRUD категорий, блюд, комбо-наборов; снимок данных при заказе; блокировка редактирования при активных бронированиях БЛ
-- **Бронирование** — создание броней с выбором блюд; отмена по уникальному коду `XXX-XXX-XXX`; подтверждение/завершение администратором
+- **Бронирование** — создание броней с выбором блюд и даты; отмена по уникальному коду `A12-B34-C56`; подтверждение/завершение администратором
 - **Комбо-бронирование** — аналогично обычным броням, но с комбо-наборами и дополнительными позициями
 - **Карточки заведений** — создание профилей с расписанием работы по дням недели
 - **Синхронизация меню** — импорт категорий и блюд из FoodService (Feign)
@@ -22,11 +22,11 @@
 - **ORM:** Spring Data JPA + Hibernate
 - **База данных:** MySQL (production), H2 (test)
 - **Межсервисное взаимодействие:** Spring Cloud OpenFeign (FoodService 8086, NotificationService 8082, VenueService 8081)
-- **Аутентификация:** JWT (stateless), два ключа — Auth Service + Bar Auth
+- **Аутентификация:** JWT (stateless), два ключа — Auth Service + Bar Auth (jjwt 0.12.6)
 - **Авторизация:** `@PreAuthorize`, роль-based доступ (GL, BAR/BREW OWNER, LM, U)
-- **Rate Limiting:** In-memory, 5 запросов/мин на IP для cancel-эндпоинтов
+- **Rate Limiting:** In-memory, 5 попыток/мин на IP для cancel-эндпоинтов; автоматическая очистка истёкших записей и принудительный сброс при превышении 100K записей
 - **Документация:** SpringDoc OpenAPI 3.0.2 (`/swagger-ui.html`)
-- **Тестирование:** Spring Boot Test, MockMvc, H2
+- **Тестирование:** Spring Boot Test, MockMvc, H2 (тестовый пакет: `dev.codelad.lunchservice`)
 
 ## Архитектура и роль
 
@@ -40,7 +40,7 @@ LunchService — доменно-ориентированный микросер�
 | Заведения | `VenueProfileController` | `VenueProfile`, `VenueSchedule` |
 | Бронирование | `LunchBookingController`, `ComboBookingController` | `LunchBooking`, `LunchOrderItem`, `ComboBooking`, `ComboBookingItem` |
 | Синхронизация | `FoodSyncController`, `FoodSyncService` | `FoodSyncStatus` |
-| Уведомления | `DeviceProxyController`, `PreferencesProxyController` | — (проксирование) |
+| Уведомления | — | — (проксирование в NotificationService удалено) |
 
 ### Ключевые сущности
 
@@ -91,7 +91,8 @@ LunchService — доменно-ориентированный микросер�
 | `venue` | `VenueProfile` | FK → venue_profiles |
 | `time` | `LocalTime` | Время бронирования |
 | `status` | `BookingStatus` | PENDING / APPROVED / COMPLETED / CANCELLED / NO_SHOW |
-| `cancelCode` | `String` | Уникальный код отмены (XXX-XXX-XXX) |
+| `cancelCode` | `String` | Уникальный код отмены (формат `A12-B34-C56`: буква-цифра-цифра) |
+| `date` | `LocalDate` | Дата слота бронирования |
 | `phoneNumber` | `String` | Телефон клиента |
 | `totalGuests` | `Integer` | Количество гостей |
 | `expiredAt` | `Instant` | Срок действия |
@@ -150,7 +151,7 @@ LunchService — доменно-ориентированный микросер�
 |------|----------------|-------|
 | `GLOBAL_ADMIN` (GL) | Глобальный администратор | Полный доступ ко всем ресурсам, рассмотрение заявок онбординга |
 | `BAR/BREW OWNER` (FO) | Владеле�� франшизы | Управление своими категориями/блюдами/комбо, назначение LA |
-| `LOCATION_MANAGER` (LA) | Локальный администратор | Управление категориями/блюдами/комбо своей локации |
+| `LOCATION_MANAGER` (LA) | Локальный администратор | **Не реализован** — `checkManagerAccess` возвращает 403. Доступ только у владельцев (FO) и GL |
 | `USER` (U) | Пользователь | Бронирование, онбординг |
 
 ## API Endpoints
@@ -188,7 +189,7 @@ LunchService — доменно-ориентированный микросер�
 
 | Метод | Путь | Описание | Авторизация | Пример запроса (JSON) | Пример ответа (JSON) |
 |-------|------|----------|-------------|----------------------|---------------------|
-| `POST` | `/booking` | Создать бронь | U | `{"venueId": 42, "time": "13:00", "totalGuests": 2, "items": [{"dishId": "...", "quantity": 1}]}` | `{"id": "550e8400-...", "cancelCode": "A1B-2C3-D4E", "status": "PENDING"}` |
+| `POST` | `/booking` | Создать бронь | U | `{"venueId": 42, "date": "2026-12-21", "time": "13:00", "totalGuests": 2, "items": [{"dishId": "...", "quantity": 1}]}` | `{"id": "550e8400-...", "cancelCode": "A12-B34-C56", "status": "PENDING"}` |
 | `GET` | `/booking/my` | Мои брони | U | — | `[{"id": "...", "venueId": 42, "time": "13:00", "status": "PENDING"}]` |
 | `POST` | `/booking/cancel-by-code` | Отмена по коду | U | `{"cancelCode": "A1B-2C3-D4E"}` | `{"id": "...", "status": "CANCELLED"}` |
 | `POST` | `/booking/{id}/approve` | Подтвердить бронь | GL, BAR/BREW OWNER, LM | — | `{"id": "...", "status": "APPROVED"}` |
@@ -199,7 +200,7 @@ LunchService — доменно-ориентированный микросер�
 
 | Метод | Путь | Описание | Авторизация | Пример запроса (JSON) | Пример ответа (JSON) |
 |-------|------|----------|-------------|----------------------|---------------------|
-| `POST` | `/combo-booking` | Создать комбо-бронь | U | `{"venueId": 42, "time": "13:00", "totalGuests": 2, "items": [{"comboId": 1, "quantity": 1}]}` | `{"id": "...", "cancelCode": "X9Y-8Z7-W6V", "status": "PENDING"}` |
+| `POST` | `/combo-booking` | Создать комбо-бронь | U | `{"venueId": 42, "date": "2026-12-21", "time": "13:00", "totalGuests": 2, "items": [{"comboId": 1, "quantity": 1}]}` | `{"id": "...", "cancelCode": "A12-B34-C56", "status": "PENDING"}` |
 | `GET` | `/combo-booking/my` | Мои комбо-брони | U | — | `[{"id": "...", "status": "PENDING"}]` |
 | `POST` | `/combo-booking/cancel-by-code` | Отмена по коду | U | `{"cancelCode": "X9Y-8Z7-W6V"}` | `{"id": "...", "status": "CANCELLED"}` |
 | `GET` | `/combo-booking/by-phone` | Брони по телефону | U | — | `[{"id": "...", "phoneNumber": "+79001234567"}]` |
@@ -289,8 +290,12 @@ lunch-service:
 
 ### Ключевые тестовые сценарии
 
+> **Примечание:** Реальные тесты ещё не написаны. Ниже описана планируемая стратегия.
+
 - **Блокировка редактирования блюда** — `DishServiceTest.update_blocked_when_active_bookings_exist()`
 - **Генерация cancel-кода** — `CancelCodeGeneratorTest.uniqueness_and_format()`
 - **Rate limiting** — `InMemoryRateLimiterTest.fifth_request_allowed_sixth_rejected()`
 - **Snapshot данных при заказе** — `LunchBookingServiceTest.order_items_snapshot_preserved_after_dish_update()`
 - **Soft-delete каскад** — `CategoryServiceTest.delete_removes_dishes()`
+- **Уведомления после коммита** — `NotificationEventListenerTest.transactional_after_commit()`
+- **Даты бронирования** — `LunchBookingServiceTest.create_booking_with_date()`

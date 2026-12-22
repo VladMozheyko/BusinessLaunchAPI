@@ -24,12 +24,11 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Конфигурация Spring Security.
  * Stateless JWT аутентификация, правила доступа по ролям.
- * 
+ * <p>
  * Роли:
  * - GLOBAL_ADMIN — полный доступ ко всему
  * - BAR_OWNER — доступ к своему venueId
@@ -115,23 +114,13 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         // ===== PUBLIC endpoints (без аутентификации) =====
-                        .requestMatchers(
-                                "/api/public/**",
-                                "/api/v1/auth/login",
-                                "/api/test-auth/**",
-                                "/actuator/health",
-                                "/swagger-ui/**",
-                                "/swagger-ui.html",
-                                "/v3/api-docs/**",
-                                "/swagger-resources/**",
-                                "/webjars/**",
-                                "/api/v1/lunch/categories"
-                        ).permitAll()
+                        // Используем PublicEndpointsConfig как единый источник правды
+                        .requestMatchers("/api/public/**").permitAll()
+                        .requestMatchers(PublicEndpointsConfig.PUBLIC_ENDPOINTS.toArray(new String[0])).permitAll()
 
                         // ===== PROTECTED endpoints (требуется JWT) =====
-                        // Все эндпоинты /api/lunch/** требуют JWT, но детальная проверка прав в PermissionService
-                        // Все эндпоинды /api/lunch/** требуют JWT, но детальная проверка прав в PermissionService
-                        .requestMatchers("/api/lunch/**").authenticated()
+                        // Все эндпоинты /api/v1/lunch/** требуют JWT, но детальная проверка прав в PermissionService
+                        .requestMatchers("/api/v1/lunch/**").authenticated()
 
                         // ===== ДОСТУП ПО РОЛЯМ =====
                         .requestMatchers("/api/admin/**").hasRole(Role.ROLE_GLOBAL_ADMIN.getShortName())
@@ -164,7 +153,7 @@ public class SecurityConfig {
         }
 
         corsConfig.setAllowedOrigins(allowedOrigins);
-        corsConfig.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        corsConfig.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         corsConfig.setAllowedHeaders(List.of("*"));
         corsConfig.setAllowCredentials(true);
         corsConfig.setMaxAge(3600L);

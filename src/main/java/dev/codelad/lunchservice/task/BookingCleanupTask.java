@@ -6,7 +6,7 @@ import dev.codelad.lunchservice.enums.BookingStatus;
 import dev.codelad.lunchservice.enums.ComboBookingStatus;
 import dev.codelad.lunchservice.repository.ComboBookingRepository;
 import dev.codelad.lunchservice.repository.LunchBookingRepository;
-import dev.codelad.lunchservice.service.VenueSettingsService;
+import dev.codelad.lunchservice.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -14,10 +14,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.ZoneId;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Scheduled task для автоматической обработки просроченных бронирований.
@@ -25,12 +23,10 @@ import java.util.List;
  * <p>
  * Логика:
  * 1. Найти все APPROVED бронирования, у которых expiredAt < now()
- * 2. Проверить grace period: booking.time + gracePeriodMinutes < now()
- * 3. Если grace period истёк → перевести в NO_SHOW
+ * 2. Истечение рассчитано на момент approve: время слота + grace period заведения,
+ *    поэтому отдельной проверки grace period здесь не требуется
+ * 3. Если срок истёк → перевести в NO_SHOW
  * 4. Increment noShowCount для пользователя
- * <p>
- * Grace period — настраиваемый период (по умолчанию 20 минут) после booking.time,
- * в течение которого менеджер может успеть перевести бронь в другой статус.
  */
 @Slf4j
 @Component
@@ -39,12 +35,13 @@ public class BookingCleanupTask {
 
     private final LunchBookingRepository lunchBookingRepository;
     private final ComboBookingRepository comboBookingRepository;
-    private final VenueSettingsService venueSettingsService;
+    private final UserRepository userRepository;
 
     /**
-     * Запускать каждую минуту.
+     * Запускать каждые 2 минуты (с задержкой 30 сек после старта).
+     * Увеличенный интервал предотвращает параллельные запуски при больших объёмах данных.
      */
-    @Scheduled(fixedRate = 60000)
+    @Scheduled(fixedRate = 120000, initialDelay = 30000)
     @Transactional
     public void checkExpiredBookings() {
         Instant now = Instant.now();
@@ -65,20 +62,11 @@ public class BookingCleanupTask {
             log.info("[BOOKING_CLEANUP] Найдено {} просроченных lunch booking(s)", expiredBookings.size());
 
             for (LunchBooking booking : expiredBookings) {
-                // Проверяем grace period для заведения
-                Long venueId = booking.getVenue().getVenueId();
-                int gracePeriodMinutes = venueSettingsService.getNoShowGracePeriodMinutes(venueId);
-
-                // booking.time + gracePeriod < now → только тогда помечаем NO_SHOW
-                if (isGracePeriodExpired(booking, gracePeriodMinutes, now)) {
-                    booking.setStatus(BookingStatus.NO_SHOW);
-                    lunchBookingRepository.save(booking);
-                    log.info("[BOOKING_NO_SHOW] Бронирование {} отмечено как NO_SHOW (venue={}, grace={} мин)",
-                            booking.getId(), venueId, gracePeriodMinutes);
-                } else {
-                    log.debug("[BOOKING_CLEANUP] Пропущено бронирование {} — grace period не истёк ({} мин)",
-                            booking.getId(), gracePeriodMinutes);
-                }
+                booking.setStatus(BookingStatus.NO_SHOW);
+                incrementNoShowCount(booking.getUserId());
+                lunchBookingRepository.save(booking);
+                log.info("[BOOKING_NO_SHOW] Бронирование {} отмечено как NO_SHOW (venue={})",
+                        booking.getId(), booking.getVenue().getVenueId());
             }
         } catch (Exception e) {
             log.error("[BOOKING_CLEANUP_ERROR] Ошибка при обработке просроченных lunch booking: {}", e.getMessage(), e);
@@ -96,19 +84,11 @@ public class BookingCleanupTask {
             log.info("[BOOKING_CLEANUP] Найдено {} просроченных combo booking(s)", expiredBookings.size());
 
             for (ComboBooking booking : expiredBookings) {
-                // Проверяем grace period для заведения
-                int gracePeriodMinutes = venueSettingsService.getNoShowGracePeriodMinutes(booking.getVenueId());
-
-                // booking.time + gracePeriod < now → только тогда помечаем NO_SHOW
-                if (isComboGracePeriodExpired(booking, gracePeriodMinutes, now)) {
-                    booking.setStatus(ComboBookingStatus.NO_SHOW);
-                    comboBookingRepository.save(booking);
-                    log.info("[BOOKING_NO_SHOW] Combo бронирование {} отмечено как NO_SHOW (venue={}, grace={} мин)",
-                            booking.getId(), booking.getVenueId(), gracePeriodMinutes);
-                } else {
-                    log.debug("[BOOKING_CLEANUP] Пропущено combo бронирование {} — grace period не истёк ({} мин)",
-                            booking.getId(), gracePeriodMinutes);
-                }
+                booking.setStatus(ComboBookingStatus.NO_SHOW);
+                incrementNoShowCount(booking.getUserId());
+                comboBookingRepository.save(booking);
+                log.info("[BOOKING_NO_SHOW] Combo бронирование {} отмечено как NO_SHOW (venue={})",
+                        booking.getId(), booking.getVenueId());
             }
         } catch (Exception e) {
             log.error("[BOOKING_CLEANUP_ERROR] Ошибка при обработке просроченных combo booking: {}", e.getMessage(), e);
@@ -116,55 +96,16 @@ public class BookingCleanupTask {
     }
 
     /**
-     * Проверить, истёк ли grace period для бронирования.
-     * Grace period = booking.time + noShowGracePeriodMinutes.
-     * Если grace period истёк → можно помечать NO_SHOW.
+     * Увеличить счётчик неявок пользователя (если бронь привязана к пользователю).
      */
-    private boolean isGracePeriodExpired(LunchBooking booking, int gracePeriodMinutes, Instant now) {
-        LocalTime bookingTime = booking.getTime();
-        ZoneId zoneId = ZoneId.systemDefault();
-        LocalTime nowTime = now.atZone(zoneId).toLocalTime();
-        LocalDate today = now.atZone(zoneId).toLocalDate();
-
-        // Если booking.time ещё не наступила сегодня — не помечаем
-        if (bookingTime.isAfter(nowTime)) {
-            return false;
+    private void incrementNoShowCount(UUID userId) {
+        if (userId == null) {
+            return;
         }
-
-        // Grace deadline = booking.time + gracePeriodMinutes
-        LocalTime graceDeadline = bookingTime.plusMinutes(gracePeriodMinutes);
-
-        // Если grace deadline тоже сегодня — сравниваем
-        if (!graceDeadline.isBefore(today.atStartOfDay().toLocalTime())) {
-            // Grace deadline сегодня (или позже)
-            return nowTime.isAfter(graceDeadline);
-        }
-
-        // Grace deadline завтра (например, booking.time=23:50, grace=20min → 00:10)
-        // Считаем что grace period истёк, если booking.time уже прошла
-        return true;
-    }
-
-    /**
-     * Проверить grace period для combo booking.
-     */
-    private boolean isComboGracePeriodExpired(ComboBooking booking, int gracePeriodMinutes, Instant now) {
-        LocalTime bookingTime = booking.getTime();
-        ZoneId zoneId = ZoneId.systemDefault();
-        LocalTime nowTime = now.atZone(zoneId).toLocalTime();
-        LocalDate today = now.atZone(zoneId).toLocalDate();
-
-        if (bookingTime.isAfter(nowTime)) {
-            return false;
-        }
-
-        LocalTime graceDeadline = bookingTime.plusMinutes(gracePeriodMinutes);
-
-        if (!graceDeadline.isBefore(today.atStartOfDay().toLocalTime())) {
-            return nowTime.isAfter(graceDeadline);
-        }
-
-        return true;
+        userRepository.findByExternalId(userId.toString()).ifPresent(user -> {
+            user.setNoShowCount((user.getNoShowCount() != null ? user.getNoShowCount() : 0) + 1);
+            userRepository.save(user);
+        });
     }
 
     /**
@@ -172,7 +113,7 @@ public class BookingCleanupTask {
      * Вызывается менеджером, когда пользователь пришёл, но scheduler уже пометил как NO_SHOW.
      */
     @Transactional
-    public LunchBooking restoreLunchBookingFromNoShow(java.util.UUID bookingId) {
+    public LunchBooking restoreLunchBookingFromNoShow(UUID bookingId) {
         LunchBooking booking = lunchBookingRepository.findById(bookingId)
                 .orElseThrow(() -> new IllegalArgumentException("Бронирование не найдено: " + bookingId));
 
@@ -191,7 +132,7 @@ public class BookingCleanupTask {
      * Ручное восстановление combo бронирования из NO_SHOW в APPROVED.
      */
     @Transactional
-    public ComboBooking restoreComboBookingFromNoShow(java.util.UUID bookingId) {
+    public ComboBooking restoreComboBookingFromNoShow(UUID bookingId) {
         ComboBooking booking = comboBookingRepository.findById(bookingId)
                 .orElseThrow(() -> new IllegalArgumentException("Combo бронирование не найдено: " + bookingId));
 

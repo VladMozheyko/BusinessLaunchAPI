@@ -4,11 +4,8 @@ import dev.codelad.lunchservice.constant.Messages;
 import dev.codelad.lunchservice.dto.request.CreateComboBookingRequest;
 import dev.codelad.lunchservice.entity.*;
 import dev.codelad.lunchservice.enums.ComboBookingStatus;
-import dev.codelad.lunchservice.enums.NotificationEventType;
 import dev.codelad.lunchservice.exception.BookingConflictException;
 import dev.codelad.lunchservice.exception.ResourceNotFoundException;
-import dev.codelad.lunchservice.exception.ValidationException;
-import dev.codelad.lunchservice.listener.NotificationEventPublisher;
 import dev.codelad.lunchservice.repository.ComboBookingRepository;
 import dev.codelad.lunchservice.repository.ComboRepository;
 import dev.codelad.lunchservice.repository.DishRepository;
@@ -22,13 +19,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
-import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Сервис для управления бронированиями комбо-наборов.
@@ -44,8 +41,9 @@ public class ComboBookingService {
     private final VenueProfileRepository venueProfileRepository;
     private final VenueScheduleRepository venueScheduleRepository;
     private final SecurityContextHelper securityContextHelper;
-    private final NotificationEventPublisher notificationEventPublisher;
+    private final NotificationService notificationService;
     private final UserRepository userRepository;
+    private final VenueSettingsService venueSettingsService;
 
     /**
      * Создать бронирование комбо-набора.
@@ -56,14 +54,15 @@ public class ComboBookingService {
         var venue = validateVenue(request.getVenueId());
 
         // 2. Проверка рабочего времени заведения
-        VenueScheduleUtils.checkVenueSchedule(venueScheduleRepository, venue.getId(), request.getTime());
+        VenueScheduleUtils.checkVenueSchedule(
+                venueScheduleRepository, venue.getId(), request.getDate(), request.getTime());
 
         // 3. Валидация позиций комбо и создание сущностей
         List<ComboBookingItem> items = new ArrayList<>();
         int totalGuests = 0;
 
         for (CreateComboBookingRequest.ComboItemRequest itemRequest : request.getItems()) {
-            ComboBookingItem item = processComboItem(itemRequest, request.getVenueId());
+            ComboBookingItem item = processComboItem(itemRequest, request.getVenueId(), request.getDate());
             items.add(item);
             totalGuests += itemRequest.getQuantity();
         }
@@ -75,11 +74,11 @@ public class ComboBookingService {
         ComboBooking booking = buildBooking(request, items);
 
         ComboBooking saved = comboBookingRepository.save(booking);
-        log.info("[COMBO_BOOKING_CREATED] Бронирование {} создано: venue={}, time={}, guests={}",
-                saved.getId(), request.getVenueId(), request.getTime(), totalGuests);
+        log.info("[COMBO_BOOKING_CREATED] Бронирование {} создано: venue={}, date={}, time={}, guests={}",
+                saved.getId(), request.getVenueId(), request.getDate(), request.getTime(), totalGuests);
 
-        // Отправляем push-уведомление пользователю
-        sendComboBookingCreatedNotification(saved, request.getVenueId());
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendComboBookingCreatedNotificationAsync(saved, request.getVenueId());
 
         return saved;
     }
@@ -97,10 +96,10 @@ public class ComboBookingService {
      * Обработать одну позицию комбо.
      */
     private ComboBookingItem processComboItem(
-            CreateComboBookingRequest.ComboItemRequest itemRequest, Long venueId) {
+            CreateComboBookingRequest.ComboItemRequest itemRequest, Long venueId, LocalDate slotDate) {
 
         Combo combo = validateCombo(itemRequest.getComboId(), venueId);
-        validateComboDailyLimit(combo.getId(), itemRequest.getQuantity());
+        validateComboDailyLimit(combo.getId(), itemRequest.getQuantity(), slotDate);
 
         ComboBookingItem item = buildComboItem(combo, itemRequest);
 
@@ -142,6 +141,7 @@ public class ComboBookingService {
                 .comboName(combo.getName())
                 .quantity(itemRequest.getQuantity())
                 .priceAtOrder(combo.getPrice())
+                .addons(new ArrayList<>())
                 .build();
     }
 
@@ -201,8 +201,13 @@ public class ComboBookingService {
      */
     private ComboBooking buildBooking(
             CreateComboBookingRequest request, List<ComboBookingItem> items) {
+        String externalIdStr = securityContextHelper.getCurrentExternalId();
+        UUID userId = parseExternalId(externalIdStr);
+
         ComboBooking booking = ComboBooking.builder()
+                .userId(userId)
                 .venueId(request.getVenueId())
+                .date(request.getDate())
                 .time(request.getTime())
                 .status(ComboBookingStatus.PENDING)
                 .phoneNumber(request.getPhoneNumber())
@@ -220,25 +225,27 @@ public class ComboBookingService {
 
     /**
      * Проверить лимит комбо в день.
+     * Границы суток — UTC: сервисы деплоятся с TZ=UTC, суточная отсечка единообразна.
+     * <p>
+     * Блокировка комбо через findByIdForUpdate для предотвращения race condition.
      */
-    private void validateComboDailyLimit(Long comboId, int requestedQuantity) {
-        var comboOpt = comboRepository.findById(comboId);
-        if (comboOpt.isEmpty()) {
+    private void validateComboDailyLimit(Long comboId, int requestedQuantity, LocalDate slotDate) {
+        // Блокируем строку комбо для предотвращения race condition
+        Combo combo = comboRepository.findByIdForUpdate(comboId);
+        if (combo == null) {
             return;
         }
 
-        Combo combo = comboOpt.get();
         Integer dailyLimit = combo.getDailyLimit();
 
         if (dailyLimit == null || dailyLimit == 0) {
             return; // Без лимита
         }
 
-        // Подсчитать текущие активные заказы на сегодня
+        // Подсчитать текущие активные заказы на дату слота (границы суток в UTC)
         List<ComboBookingStatus> activeStatuses = List.of(ComboBookingStatus.PENDING, ComboBookingStatus.APPROVED);
-        LocalDate today = LocalDate.now(ZoneId.of("UTC"));
         int currentOrders = comboBookingRepository.sumTotalGuestsByComboIdAndDate(
-                comboId, activeStatuses, today, today.plusDays(1));
+                comboId, activeStatuses, slotDate);
 
         if (currentOrders + requestedQuantity > dailyLimit) {
             throw new BookingConflictException(
@@ -276,8 +283,8 @@ public class ComboBookingService {
 
         log.info("[COMBO_BOOKING_CANCELLED] Бронирование {} отменено по коду: {}", cancelled.getId(), cancelCode);
 
-        // Отправляем push-уведомление пользователю
-        sendComboBookingCancelledNotification(cancelled);
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendComboBookingCancelledNotificationAsync(cancelled);
 
         return cancelled;
     }
@@ -316,11 +323,10 @@ public class ComboBookingService {
         booking.setStatus(ComboBookingStatus.CANCELLED);
         ComboBooking cancelled = comboBookingRepository.save(booking);
 
-        log.info("[COMBO_BOOKING_CANCELLED] Бронирование {} отменено по коду и телефону: {}, phone={}",
-                cancelled.getId(), cancelCode, phoneNumber);
+        log.info("[COMBO_BOOKING_CANCELLED] Бронирование {} отменено по коду и телефону", cancelled.getId());
 
-        // Отправляем push-уведомление пользователю
-        sendComboBookingCancelledNotification(cancelled);
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendComboBookingCancelledNotificationAsync(cancelled);
 
         return cancelled;
     }
@@ -331,8 +337,7 @@ public class ComboBookingService {
     @Transactional(readOnly = true)
     public List<ComboBooking> getBookingsByPhone(String phoneNumber) {
         List<ComboBooking> bookings = comboBookingRepository.findByPhoneNumberOrderByCreatedAtDesc(phoneNumber);
-        log.info("[COMBO_BOOKINGS_BY_PHONE] Получены бронирования для телефона {}: {} шт.",
-                phoneNumber, bookings.size());
+        log.info("[COMBO_BOOKINGS_BY_PHONE] Получены бронирования: {} шт.", bookings.size());
         return bookings;
     }
 
@@ -356,23 +361,27 @@ public class ComboBookingService {
         }
 
         booking.setStatus(ComboBookingStatus.APPROVED);
-        // Устанавливаем время истечения: booking.time + 40 минут
-        java.time.LocalDateTime expiredAtDateTime = java.time.LocalDateTime.of(
-                java.time.LocalDate.now(),
-                booking.getTime()
-        ).plusMinutes(40);
-        booking.setExpiredAt(expiredAtDateTime.toInstant(
-                java.time.ZoneOffset.systemDefault().getRules().getOffset(expiredAtDateTime)
-        ));
+        // Устанавливаем время истечения: время слота + grace period заведения
+        booking.setExpiredAt(calculateExpiredAt(booking));
         ComboBooking approved = comboBookingRepository.save(booking);
 
-        log.info("[COMBO_BOOKING_APPROVED] Бронирование {} подтверждено: venue={}, time={}",
-                approved.getId(), approved.getVenueId(), approved.getTime());
+        log.info("[COMBO_BOOKING_APPROVED] Бронирование {} подтверждено: venue={}, date={}, time={}",
+                approved.getId(), approved.getVenueId(), approved.getDate(), approved.getTime());
 
-        // Отправляем push-уведомление пользователю
-        sendComboBookingApprovedNotification(approved);
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendComboBookingApprovedNotificationAsync(approved);
 
         return approved;
+    }
+
+    /**
+     * Рассчитать время истечения брони: время слота на дату слота
+     * + noShowGracePeriodMinutes заведения (по умолчанию 20 минут).
+     */
+    private Instant calculateExpiredAt(ComboBooking booking) {
+        int graceMinutes = venueSettingsService.getNoShowGracePeriodMinutes(booking.getVenueId());
+        LocalDateTime slot = LocalDateTime.of(booking.getDate(), booking.getTime());
+        return slot.plusMinutes(graceMinutes).toInstant(ZoneOffset.UTC);
     }
 
     /**
@@ -400,8 +409,8 @@ public class ComboBookingService {
         log.info("[COMBO_BOOKING_COMPLETED] Бронирование {} выполнено: venue={}, time={}",
                 completed.getId(), completed.getVenueId(), completed.getTime());
 
-        // Отправляем push-уведомление пользователю
-        sendComboBookingCompletedNotification(completed);
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendComboBookingCompletedNotificationAsync(completed);
 
         return completed;
     }
@@ -422,7 +431,7 @@ public class ComboBookingService {
 
         if (booking.getStatus() != ComboBookingStatus.PENDING && booking.getStatus() != ComboBookingStatus.APPROVED) {
             throw new BookingConflictException(
-                    String.format("Бронирование можно отменить только из статусов PENDING или APPROVED. Текущий статус: %s", booking.getStatus()));
+                    String.format(Messages.CANCEL_PENDING_OR_APPROVED_ONLY, booking.getStatus()));
         }
 
         booking.setStatus(ComboBookingStatus.CANCELLED);
@@ -431,8 +440,8 @@ public class ComboBookingService {
         log.info("[COMBO_BOOKING_CANCELLED_BY_ADMIN] Бронирование {} отменено админом: venue={}, time={}",
                 cancelled.getId(), cancelled.getVenueId(), cancelled.getTime());
 
-        // Отправляем push-уведомление пользователю
-        sendComboBookingCancelledByAdminNotification(cancelled);
+        // Отправляем push-уведомление (вне основной транзакции)
+        sendComboBookingCancelledByAdminNotificationAsync(cancelled);
 
         return cancelled;
     }
@@ -444,7 +453,8 @@ public class ComboBookingService {
     @Transactional(readOnly = true)
     public List<ComboBooking> getUserBookings() {
         String externalIdStr = securityContextHelper.getCurrentExternalId();
-        List<ComboBooking> bookings = comboBookingRepository.findByUserIdOrderByCreatedAtDesc(externalIdStr);
+        UUID userId = parseExternalId(externalIdStr);
+        List<ComboBooking> bookings = comboBookingRepository.findByUserIdOrderByCreatedAtDesc(userId);
         log.info("[COMBO_USER_BOOKINGS] Получены бронирования для пользователя {}: {} шт.",
                 externalIdStr, bookings.size());
         return bookings;
@@ -469,14 +479,14 @@ public class ComboBookingService {
 
         if (booking.getStatus() == ComboBookingStatus.COMPLETED || booking.getStatus() == ComboBookingStatus.CANCELLED) {
             throw new BookingConflictException(
-                    String.format("Нельзя отметить как NO_SHOW бронирование со статусом %s", booking.getStatus()));
+                    String.format(Messages.NO_SHOW_NOT_ALLOWED_FOR_STATUS, booking.getStatus()));
         }
 
         booking.setStatus(ComboBookingStatus.NO_SHOW);
 
         // Increment noShowCount для пользователя
         if (booking.getUserId() != null) {
-            var userOpt = userRepository.findByExternalId(booking.getUserId());
+            var userOpt = userRepository.findByExternalId(booking.getUserId().toString());
             if (userOpt.isPresent()) {
                 User user = userOpt.get();
                 user.setNoShowCount((user.getNoShowCount() != null ? user.getNoShowCount() : 0) + 1);
@@ -493,130 +503,71 @@ public class ComboBookingService {
     // ==================== Методы для отправки уведомлений ====================
 
     /**
-     * Отправляет уведомление о создании комбо-брони.
+     * Отправить уведомление о создании комбо-брони (асинхронно, вне транзакции).
      */
-    private void sendComboBookingCreatedNotification(ComboBooking booking, Long venueId) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("bookingId", booking.getId().toString());
-            templateData.put("time", booking.getTime().toString());
-            templateData.put("guests", String.valueOf(booking.getTotalGuests()));
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.COMBO_BOOKING_CREATED,
-                    "Комбо-бронь создана",
-                    "Ваша бронь комбо-набора создана. Время: " + booking.getTime() + ", гостей: " + booking.getTotalGuests(),
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send combo booking created notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendComboBookingCreatedNotificationAsync(ComboBooking booking, Long venueId) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendComboBookingCreated(userId, externalId, booking.getId().toString(),
+                booking.getTotalGuests());
     }
 
     /**
-     * Отправляет уведомление об отмене комбо-брони.
+     * Отправить уведомление об отмене комбо-брони (асинхронно, вне транзакции).
      */
-    private void sendComboBookingCancelledNotification(ComboBooking booking) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("bookingId", booking.getId().toString());
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.COMBO_BOOKING_CANCELLED,
-                    "Комбо-бронь отменена",
-                    "Ваша бронь комбо-набора отменена.",
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send combo booking cancelled notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendComboBookingCancelledNotificationAsync(ComboBooking booking) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendComboBookingCancelled(userId, externalId, booking.getId().toString());
     }
 
     /**
-     * Отправляет уведомление об отмене комбо-брони администратором.
+     * Отправить уведомление об отмене комбо-брони админом (асинхронно, вне транзакции).
      */
-    private void sendComboBookingCancelledByAdminNotification(ComboBooking booking) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("bookingId", booking.getId().toString());
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.COMBO_BOOKING_CANCELLED_BY_ADMIN,
-                    "Комбо-бронь отменена админом",
-                    "Ваша бронь комбо-набора отменена администратором.",
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send combo booking cancelled by admin notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendComboBookingCancelledByAdminNotificationAsync(ComboBooking booking) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendComboBookingCancelledByAdmin(userId, externalId, booking.getId().toString());
     }
 
     /**
-     * Отправляет уведомление об одобрении комбо-брони.
+     * Отправить уведомление об одобрении комбо-брони (асинхронно, вне транзакции).
      */
-    private void sendComboBookingApprovedNotification(ComboBooking booking) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("bookingId", booking.getId().toString());
-            templateData.put("time", booking.getTime().toString());
-
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.COMBO_BOOKING_APPROVED,
-                    "Комбо-бронь одобрена",
-                    "Ваша бронь комбо-набора одобрена. Время: " + booking.getTime(),
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send combo booking approved notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
-        }
+    private void sendComboBookingApprovedNotificationAsync(ComboBooking booking) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendComboBookingApproved(userId, externalId, booking.getId().toString());
     }
 
     /**
-     * Отправляет уведомление о завершении комбо-брони.
+     * Отправить уведомление о завершении комбо-брони (асинхронно, вне транзакции).
      */
-    private void sendComboBookingCompletedNotification(ComboBooking booking) {
-        try {
-            UUID userId = securityContextHelper.getCurrentUserId();
-            String usrId = securityContextHelper.getCurrentExternalId();
-            
-            Map<String, String> templateData = new HashMap<>();
-            templateData.put("bookingId", booking.getId().toString());
+    private void sendComboBookingCompletedNotificationAsync(ComboBooking booking) {
+        UUID userId = securityContextHelper.getCurrentUserId();
+        String externalId = securityContextHelper.getCurrentExternalId();
+        notificationService.sendComboBookingCompleted(userId, externalId, booking.getId().toString());
+    }
 
-            notificationEventPublisher.publishEvent(
-                    userId,
-                    usrId,
-                    NotificationEventType.COMBO_BOOKING_COMPLETED,
-                    "Комбо-бронь завершена",
-                    "Ваша бронь комбо-набора завершена. Спасибо, что пришли!",
-                    templateData
-            );
-        } catch (Exception e) {
-            log.error("[NOTIFICATION_ERROR] Failed to send combo booking completed notification: bookingId={}, error={}",
-                    booking.getId(), e.getMessage(), e);
+    /**
+     * Преобразовать externalId в UUID.
+     * externalId может быть UUID (из Auth Service) или числовым ID (из Bar Auth).
+     * Для числовых ID ищет User по externalId и возвращает user.getId().
+     */
+    private UUID parseExternalId(String externalId) {
+        if (externalId == null || externalId.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(externalId);
+        } catch (IllegalArgumentException e) {
+            // Не UUID — вероятно, числовой ID из Bar Auth
+            // Ищем User по externalId и возвращаем его UUID
+            var userOpt = userRepository.findByExternalId(externalId);
+            if (userOpt.isPresent()) {
+                return userOpt.get().getId();
+            }
+            log.warn("[PARSE_EXTERNAL_ID] User не найден для externalId: {}", externalId);
+            return null;
         }
     }
 }

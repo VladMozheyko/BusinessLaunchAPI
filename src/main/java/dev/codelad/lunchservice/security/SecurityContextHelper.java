@@ -1,6 +1,6 @@
 package dev.codelad.lunchservice.security;
 
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -10,9 +10,18 @@ import java.util.UUID;
 
 /**
  * Утилита для получения информации о текущем пользователе из SecurityContext.
+ * <p>
+ * Это легковесный сервис, который НЕ должен зависеть от бизнес-логики.
+ * Для проверок прав доступа используйте AuthorizationService.
+ * <p>
+ * Пример:
+ * <pre>
+ *   // Вместо: securityContextHelper.isLocationManager(venueId)
+ *   // Используйте: authorizationService.isLocationManager(venueId)
+ * </pre>
  */
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class SecurityContextHelper {
 
     /**
@@ -41,14 +50,6 @@ public class SecurityContextHelper {
     public String getCurrentExternalId() {
         AuthenticatedUser user = getAuthenticatedUser();
         return user != null ? user.getExternalId() : null;
-    }
-
-    /**
-     * Получить email текущего пользователя.
-     */
-    public String getCurrentUserEmail() {
-        AuthenticatedUser user = getAuthenticatedUser();
-        return user != null ? user.getEmail() : null;
     }
 
     /**

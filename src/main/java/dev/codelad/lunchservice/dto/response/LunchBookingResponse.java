@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
@@ -15,6 +16,7 @@ public class LunchBookingResponse {
 
     private UUID id;
     private Long venueId;
+    private LocalDate date;
     private LocalTime time;
     private String status;
     private Integer totalGuests;
@@ -27,7 +29,8 @@ public class LunchBookingResponse {
     public static LunchBookingResponse from(LunchBooking booking) {
         LunchBookingResponse response = new LunchBookingResponse();
         response.id = booking.getId();
-        response.venueId = booking.getVenue().getId();
+        response.venueId = booking.getVenue().getVenueId();
+        response.date = booking.getDate();
         response.time = booking.getTime();
         response.status = booking.getStatus().name();
         response.totalGuests = booking.getTotalGuests();

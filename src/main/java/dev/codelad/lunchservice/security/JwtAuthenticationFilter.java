@@ -1,13 +1,13 @@
 package dev.codelad.lunchservice.security;
 
 import dev.codelad.lunchservice.config.GlobalAdminProperties;
+import dev.codelad.lunchservice.config.PublicEndpointsConfig;
 import dev.codelad.lunchservice.config.SecurityProperties;
 import dev.codelad.lunchservice.dto.response.ErrorResponse;
 import dev.codelad.lunchservice.entity.User;
-import dev.codelad.lunchservice.entity.VenueProfile;
 import dev.codelad.lunchservice.repository.UserRepository;
-import dev.codelad.lunchservice.repository.VenueProfileRepository;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import jakarta.annotation.Nonnull;
@@ -34,7 +34,6 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.UUID;
 import java.util.Base64;
 
 /**
@@ -67,7 +66,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final SecurityProperties securityProperties;
     private final UserRepository userRepository;
     private final GlobalAdminProperties globalAdminProperties;
-    private final VenueProfileRepository venueProfileRepository;
 
     @Override
     protected void doFilterInternal(@Nonnull HttpServletRequest request,
@@ -84,7 +82,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (token == null) {
             log.debug("[JWT] Токен не найден в запросе: {}", request.getRequestURI());
-            filterChain.doFilter(request, response);
+            writeErrorResponse(response, HttpStatus.UNAUTHORIZED.value(), "UNAUTHORIZED",
+                    "Отсутствует JWT-токен. Предоставьте токен в заголовке Authorization: Bearer <token>",
+                    request.getRequestURI());
             return;
         }
 
@@ -93,7 +93,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         
         if (validationResult == null || !validationResult.isValid()) {
             log.warn("[JWT] Недействительный токен для запроса: {}", request.getRequestURI());
-            filterChain.doFilter(request, response);
+            writeErrorResponse(response, HttpStatus.UNAUTHORIZED.value(), "UNAUTHORIZED",
+                    "Недействительный или истёкший JWT-токен. Пожалуйста, войдите снова.",
+                    request.getRequestURI());
             return;
         }
 
@@ -122,12 +124,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublicEndpoint(String uri) {
-        return uri.startsWith("/actuator/")
-                || uri.equals("/swagger-ui.html")
-                || uri.startsWith("/swagger-ui/")
-                || uri.startsWith("/v3/api-docs")
-                || uri.startsWith("/swagger-resources/")
-                || uri.startsWith("/webjars/");
+        // Используем PublicEndpointsConfig как единый источник правды
+        return PublicEndpointsConfig.isPublicEndpoint(uri);
     }
 
     /**
@@ -183,11 +181,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             SecretKey authKey = getSigningKey(securityProperties.getSecretKey());
             if (authKey != null) {
-                Jwts.parserBuilder()
-                        .setSigningKey(authKey)
-                        .setAllowedClockSkewSeconds(60)
+                Jwts.parser()
+                        .verifyWith(authKey)
                         .build()
-                        .parseClaimsJws(token);
+                        .parseSignedClaims(token);
                 log.debug("[JWT] Токен валидирован через Auth-сервис");
                 return new TokenValidationResult(true, JwtSource.AUTH_SERVICE);
             }
@@ -201,11 +198,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (barAuthKey != null && !barAuthKey.isBlank()) {
                 SecretKey barAuthSigningKey = getSigningKey(barAuthKey);
                 if (barAuthSigningKey != null) {
-                    Jwts.parserBuilder()
-                            .setSigningKey(barAuthSigningKey)
-                            .setAllowedClockSkewSeconds(60)
+                    Jwts.parser()
+                            .verifyWith(barAuthSigningKey)
                             .build()
-                            .parseClaimsJws(token);
+                            .parseSignedClaims(token);
                     log.debug("[JWT] Токен валидирован через Bar Auth-сервис");
                     return new TokenValidationResult(true, JwtSource.BAR_AUTH_SERVICE);
                 }
@@ -221,7 +217,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     /**
      * Извлечь AuthenticatedUser из claims токена с учётом источника.
-     * 
+     *
      * @param token JWT токен
      * @param jwtSource источник токена (AUTH_SERVICE или BAR_AUTH_SERVICE)
      * @return AuthenticatedUser или null если не удалось
@@ -242,12 +238,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return null;
             }
 
-            Claims claims = Jwts.parserBuilder()
-                    .setSigningKey(key)
-                    .setAllowedClockSkewSeconds(60)
+            Claims claims = Jwts.parser()
+                    .verifyWith(key)
                     .build()
-                    .parseClaimsJws(token)
-                    .getBody();
+                    .parseSignedClaims(token)
+                    .getPayload();
 
             if (jwtSource == JwtSource.BAR_AUTH_SERVICE) {
                 // Bar Auth-сервис — определяем роль по user_type claim
@@ -276,17 +271,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String authUserIdStr = authUserIdLong != null ? authUserIdLong.toString() : null;
         
         String userType = claims.get("user_type", String.class);
-        String email = claims.get("email", String.class);
 
         if (authUserIdStr == null || userType == null) {
             log.error("[JWT] Не удалось извлечь user_id или user_type из Bar Auth JWT");
             return null;
         }
-
-        Long authUserId = authUserIdLong;
-
-        // externalId теперь String — используем authUserIdStr напрямую
-        String externalId = authUserIdStr;
 
         // Определяем роль по user_type
         Long venueId = claims.get("bar_id", Long.class);
@@ -305,34 +294,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
-        // Ищем пользователя в БД по externalId (создаём если не найден)
-        // Использу final переменные для lambda
+        // Ищем пользователя в БД по externalId (создаём если не найден).
+        // Обновление lastLoginAt выполняется только при первом появлении пользователя,
+        // чтобы не писать в БД на каждый аутентифицированный запрос.
         final Role finalRole = role;
         final Long finalVenueId = venueId;
-        final String finalExternalId = externalId;
-        final String finalEmail = email;
-        
-        User user = userRepository.findByExternalId(finalExternalId)
-                .orElseGet(() -> bootstrapUserFromBarAuth(finalExternalId, finalEmail, finalRole, finalVenueId));
+        final String finalExternalId = authUserIdStr;
 
-        // Обновляем lastLoginAt
-        Instant updatedAt = Instant.now();
-        user.setUpdatedAt(updatedAt);
-        userRepository.save(user);
+        User user = userRepository.findByExternalId(finalExternalId)
+                .orElseGet(() -> bootstrapUserFromBarAuth(finalExternalId, finalRole, finalVenueId));
 
         Collection<GrantedAuthority> authorities = new ArrayList<>();
         authorities.add(new SimpleGrantedAuthority(role.getAuthority()));
 
         log.info("[JWT] Пользователь аутентифицирован через Bar Auth: authUserId={}, role={}, venueId={}",
-                authUserId, role.getAuthority(), venueId);
+                authUserIdLong, role.getAuthority(), venueId);
 
         return AuthenticatedUser.builder()
                 .userId(null)
-                .externalId(externalId) // externalId теперь String
-                .email(email)
+                .externalId(authUserIdStr) // externalId теперь String
+                .email(null) // email больше не хранится в JWT
                 .role(role)
                 .authorities(authorities)
-                .authUserId(authUserId)
+                .authUserId(authUserIdLong)
                 .userType(userType)
                 .venueId(venueId)
                 .venueProfile(user.getVenueProfile())
@@ -358,12 +342,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         // externalId теперь String
         String externalIdStr = userUuid;
-        UUID externalId = UUID.fromString(userUuid);
-        String email = claims.get("email", String.class);
 
-        // Ищем пользователя в БД по externalId (создаём если не найден)
+        // Ищем пользователя в БД по externalId (создаём если не найден).
+        // Роль берётся из БД — регулярных записей на каждый запрос нет.
         User user = userRepository.findByExternalId(externalIdStr)
-                .orElseGet(() -> bootstrapUser(externalIdStr, email));
+                .orElseGet(() -> bootstrapUser(externalIdStr, null)); // email больше не из JWT
 
         Role role = user.getRole();
         Collection<GrantedAuthority> authorities = new ArrayList<>();
@@ -375,7 +358,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         return AuthenticatedUser.builder()
                 .userId(null)
                 .externalId(externalIdStr)
-                .email(email)
+                .email(null) // email больше не хранится в JWT
                 .role(role)
                 .authorities(authorities)
                 .venueProfile(user.getVenueProfile())
@@ -395,11 +378,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 && email.equalsIgnoreCase(globalAdminProperties.getBootstrapEmail())
                 && !globalAdminExists) {
             // Это первый вход глобального админа
-            log.info("[BOOTSTRAP] Создаём GLOBAL_ADMIN: email={}", email);
+            log.info("[BOOTSTRAP] Создаём GLOBAL_ADMIN");
             role = Role.ROLE_GLOBAL_ADMIN;
         } else {
             // Обычный пользователь или GLOBAL_ADMIN уже создан
-            log.info("[BOOTSTRAP] Создаём ROLE_USER: email={}", email);
+            log.info("[BOOTSTRAP] Создаём ROLE_USER");
             role = Role.ROLE_USER;
         }
 
@@ -416,14 +399,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      * Bootstrap-привязка пользователя из Bar Auth-сервиса при первом входе.
      * Роль определяется по user_type claim из JWT.
      * НЕ создаёт VenueProfile — он создаётся лениво при первом запросе к данным заведения.
+     * <p>
+     * email больше не извлекается из JWT (152-ФЗ) — email загружается из БД при необходимости.
      */
-    private User bootstrapUserFromBarAuth(String externalIdStr, String email, Role role, Long venueId) {
+    private User bootstrapUserFromBarAuth(String externalIdStr, Role role, Long venueId) {
         log.info("[BAR_AUTH_BOOTSTRAP] Пользователь не найден, создаём нового: externalId={}, role={}, venueId={}",
                 externalIdStr, role, venueId);
 
         User newUser = User.builder()
                 .externalId(externalIdStr)
-                .email(email)
+                .email(null) // email больше не хранится в JWT
                 .role(role)
                 .venueProfile(null) // VenueProfile будет создан лениво
                 .build();

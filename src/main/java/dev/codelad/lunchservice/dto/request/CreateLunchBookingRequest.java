@@ -8,6 +8,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
@@ -24,6 +25,10 @@ public class CreateLunchBookingRequest {
     @NotNull(message = "venueId обязателен")
     @Schema(description = "ID заведения", example = "1", requiredMode = Schema.RequiredMode.REQUIRED)
     private Long venueId;
+
+    @NotNull(message = "date обязательна")
+    @Schema(description = "Дата слота бронирования", example = "2026-12-21", requiredMode = Schema.RequiredMode.REQUIRED)
+    private LocalDate date;
 
     @NotNull(message = "time обязателен")
     @Schema(description = "Время получения заказа", example = "13:00:00", requiredMode = Schema.RequiredMode.REQUIRED)
