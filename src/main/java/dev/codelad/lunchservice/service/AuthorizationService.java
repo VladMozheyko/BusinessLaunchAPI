@@ -232,7 +232,7 @@ public class AuthorizationService {
      */
     public void requireVenueAccess(Long venueId) {
         if (!hasVenueAccess(venueId)) {
-            throw new ForbiddenAccessException("У вас нет доступа к заведению " + venueId);
+            throw new ForbiddenAccessException("У вас нет доступа к заведению ID=" + venueId);
         }
     }
 

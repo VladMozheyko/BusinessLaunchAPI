@@ -20,10 +20,6 @@ import java.util.List;
 @Schema(description = "Запрос на создание/обновление карточки заведения")
 public class VenueProfileRequest {
 
-    @NotNull(message = "venueId обязателен")
-    @Schema(description = "ID заведения (уникальный идентификатор в системе)", example = "1", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Long venueId;
-
     @NotBlank(message = "name обязателен")
     @Size(max = 100, message = "name должен содержать не более 100 символов")
     @Schema(description = "Название бизнес-ланча", example = "Ланчи в офисе", requiredMode = Schema.RequiredMode.REQUIRED)

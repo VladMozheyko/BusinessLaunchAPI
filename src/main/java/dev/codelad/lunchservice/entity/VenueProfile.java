@@ -6,6 +6,7 @@ import lombok.*;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Карточка заведения (Venue Profile).
@@ -66,6 +67,13 @@ public class VenueProfile {
     @Builder.Default
     private List<LunchBooking> bookings = new ArrayList<>();
 
+    /**
+     * Расписание работы заведения.
+     */
+    @OneToMany(mappedBy = "venueProfile", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<VenueSchedule> schedules = new ArrayList<>();
+
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;
 
@@ -81,5 +89,28 @@ public class VenueProfile {
     @PreUpdate
     protected void onUpdate() {
         updatedAt = Instant.now();
+    }
+
+    public void addSchedule(VenueSchedule schedule) {
+        schedules.add(schedule);
+        schedule.setVenueProfile(this);
+    }
+
+    public void removeSchedule(VenueSchedule schedule) {
+        schedules.remove(schedule);
+        schedule.setVenueProfile(null);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        VenueProfile that = (VenueProfile) o;
+        return id != null && id.equals(that.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
     }
 }

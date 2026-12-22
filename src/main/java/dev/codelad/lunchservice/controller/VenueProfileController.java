@@ -51,7 +51,11 @@ public class VenueProfileController {
     @Operation(
             summary = "Создать или обновить карточку заведения",
             description = "Создаёт новую карточку бизнес-ланча или обновляет существующую. " +
-                    "Включает название, описание, логотип и расписание работы по дням недели.",
+                    "Включает название, описание, логотип и расписание работы по дням недели. " +
+                    "<br><br>" +
+                    "<b>Важно:</b> Карточка заведения уникальна по venueId — один venueId = одна карточка. " +
+                    "Разные пользователи (Manager, Employee) могут работать с одной карточкой одного заведения. " +
+                    "venueId берётся из JWT токена текущего пользователя.",
             tags = {ApiTags.VENUE_PROFILES, ApiTags.BAR_BREW_OWNER}
     )
     @ApiResponse(responseCode = "200", description = "Карточка создана или обновлена")
@@ -62,7 +66,7 @@ public class VenueProfileController {
         permissionService.checkOwnerAccess();
         Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
 
-        log.info("[VENUE] Создание/обновление карточки пользователем: venueId={}", venueId);
+        log.info("[VENUE] Создание/обновление карточки: venueId={}", venueId);
         return ResponseEntity.ok(venueProfileService.createOrUpdate(venueId, request));
     }
 
@@ -90,7 +94,7 @@ public class VenueProfileController {
 
     @GetMapping("/{id}")
     @Operation(
-            summary = "Получить карточку заведения по ID",
+            summary = "Получить любую карточку заведения по ID",
             description = "Возвращает карточку заведения по уникальному ID. " +
                     "Доступно для Global Admin для просмотра любых карточек.",
             tags = {ApiTags.VENUE_PROFILES, ApiTags.GLOBAL_ADMIN}

@@ -4,6 +4,7 @@ import dev.codelad.lunchservice.dto.request.VenueProfileRequest;
 import dev.codelad.lunchservice.dto.response.VenueProfileResponse;
 import dev.codelad.lunchservice.entity.VenueProfile;
 import dev.codelad.lunchservice.entity.VenueSchedule;
+import dev.codelad.lunchservice.exception.ResourceNotFoundException;
 import dev.codelad.lunchservice.repository.FoodServiceFeignClient;
 import dev.codelad.lunchservice.repository.VenueProfileRepository;
 import dev.codelad.lunchservice.repository.VenueScheduleRepository;
@@ -102,6 +103,7 @@ public class VenueProfileService {
     /**
      * Создать или обновить карточку заведения.
      * Ищет по venueId (из Bar Auth JWT: bar_id/brew_id).
+     * Если карточка уже существует — обновляет, не создавая новую.
      */
     @Transactional
     public VenueProfileResponse createOrUpdate(Long venueId, VenueProfileRequest request) {
@@ -119,7 +121,7 @@ public class VenueProfileService {
         return venueProfileRepository.findByVenueId(venueId)
                 .map(profile -> {
                     updateProfileFields(profile, request);
-                    replaceSchedules(profile.getId(), request.getSchedules());
+                    updateSchedules(profile.getId(), request.getSchedules());
                     return profile;
                 });
     }
@@ -134,16 +136,51 @@ public class VenueProfileService {
     }
 
     /**
-     * Заменить расписание: удалить старое, сохранить новое.
+     * Обновить расписание: обновить существующие по dayOfWeek, удалить лишние, добавить новые.
+     * Сохраняет ID существующих записей расписания.
      */
-    private void replaceSchedules(Long profileId, List<VenueProfileRequest.ScheduleItem> scheduleItems) {
-        venueScheduleRepository.deleteAll(
-                venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(profileId));
+    private void updateSchedules(Long profileId, List<VenueProfileRequest.ScheduleItem> scheduleItems) {
+        venueProfileRepository.findById(profileId).ifPresent(profile -> {
+            // Получаем все существующие shedules для этого профиля
+            List<VenueSchedule> existingSchedules = 
+                    venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(profileId);
+            
+            // Создаём карту dayOfWeek -> VenueSchedule для быстрого поиска
+            java.util.Map<String, VenueSchedule> scheduleMap = new java.util.HashMap<>();
+            for (VenueSchedule schedule : existingSchedules) {
+                scheduleMap.put(schedule.getDayOfWeek().name(), schedule);
+            }
 
-        if (scheduleItems != null && !scheduleItems.isEmpty()) {
-            venueProfileRepository.findById(profileId).ifPresent(profile ->
-                    saveSchedules(profile, scheduleItems));
-        }
+            // Если расписание не передано — удаляем все
+            if (scheduleItems == null || scheduleItems.isEmpty()) {
+                venueScheduleRepository.deleteAll(existingSchedules);
+                return;
+            }
+
+            // Обновляем существующие и собираем список новых
+            for (VenueProfileRequest.ScheduleItem item : scheduleItems) {
+                VenueSchedule schedule = scheduleMap.remove(item.getDayOfWeek());
+                if (schedule != null) {
+                    // Обновляем существующее
+                    schedule.setWorking(item.getWorking());
+                    schedule.setStartTime(item.getStartTime());
+                    schedule.setEndTime(item.getEndTime());
+                } else {
+                    // Создаём новое
+                    VenueSchedule newSchedule = VenueSchedule.builder()
+                            .venueProfile(profile)
+                            .dayOfWeek(VenueSchedule.DayOfWeek.valueOf(item.getDayOfWeek()))
+                            .working(item.getWorking() != null ? item.getWorking() : null)
+                            .startTime(item.getStartTime())
+                            .endTime(item.getEndTime())
+                            .build();
+                    venueScheduleRepository.save(newSchedule);
+                }
+            }
+
+            // Удаляем те, которых нет в запросе
+            venueScheduleRepository.deleteAll(scheduleMap.values());
+        });
     }
 
     /**
@@ -188,7 +225,7 @@ public class VenueProfileService {
      */
     public VenueProfileResponse getById(Long id) {
         VenueProfile profile = venueProfileRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Карточка заведения не найдена с ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Карточка заведения не найдена с ID: " + id));
 
         List<VenueSchedule> schedules = venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(id);
         return VenueProfileResponse.from(profile, schedules);
@@ -199,7 +236,7 @@ public class VenueProfileService {
      */
     public VenueProfileResponse getByVenueId(Long venueId) {
         VenueProfile profile = venueProfileRepository.findByVenueId(venueId)
-                .orElseThrow(() -> new RuntimeException("Карточка заведения не найдена с venueId: " + venueId));
+                .orElseThrow(() -> new ResourceNotFoundException("Карточка заведения не найдена с venueId: " + venueId));
 
         List<VenueSchedule> schedules = venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(profile.getId());
         return VenueProfileResponse.from(profile, schedules);
@@ -211,7 +248,7 @@ public class VenueProfileService {
     @Transactional
     public void delete(Long id) {
         VenueProfile profile = venueProfileRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Карточка заведения не найдена с ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Карточка заведения не найдена с ID: " + id));
 
         venueProfileRepository.delete(profile);
         log.info("[VENUE] Карточка заведения {} удалена", id);

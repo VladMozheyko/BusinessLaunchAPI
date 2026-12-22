@@ -55,27 +55,6 @@ public class PermissionService {
         }
     }
 
-    /**
-     * Проверить что пользователь является GLOBAL_ADMIN или BAR_OWNER.
-     */
-    public void checkGlobalAdminOrBarOwnerAccess() {
-        AuthenticatedUser user = securityContextHelper.getCurrentUser();
-        boolean hasAccess = securityContextHelper.hasRole(Role.ROLE_GLOBAL_ADMIN) || user.isBarOwner();
-        if (!hasAccess) {
-            throw new ForbiddenAccessException("Доступ запрещён");
-        }
-    }
-
-    /**
-     * Проверить что пользователь является GLOBAL_ADMIN или BREW_OWNER.
-     */
-    public void checkGlobalAdminOrBrewOwnerAccess() {
-        AuthenticatedUser user = securityContextHelper.getCurrentUser();
-        boolean hasAccess = securityContextHelper.hasRole(Role.ROLE_GLOBAL_ADMIN) || user.isBrewOwner();
-        if (!hasAccess) {
-            throw new ForbiddenAccessException("Доступ запрещён");
-        }
-    }
 
     /**
      * Проверить что пользователь является менеджером указанного заведения.
@@ -84,25 +63,6 @@ public class PermissionService {
     public void checkManagerAccess(Long venueId) {
         if (!authorizationService.hasVenueAccess(venueId)) {
             throw new ForbiddenAccessException("Доступен только для GLOBAL_ADMIN, BAR/BREW_OWNER или LOCATION_MANAGER");
-        }
-    }
-
-    /**
-     * Проверить что пользователь является владельцем или менеджером заведения.
-     * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER (свой venueId), LOCATION_MANAGER/EMPLOYEE (назначенный venueId).
-     */
-    public void checkVenueAccess(Long venueId) {
-        if (!authorizationService.hasVenueAccess(venueId)) {
-            throw new ForbiddenAccessException("У вас нет доступа к заведению " + venueId);
-        }
-    }
-
-    /**
-     * Проверить что пользователь имеет указанную роль.
-     */
-    public void checkRole(Role requiredRole) {
-        if (!securityContextHelper.hasRole(requiredRole)) {
-            throw new ForbiddenAccessException("Требуемая роль: " + requiredRole);
         }
     }
 
