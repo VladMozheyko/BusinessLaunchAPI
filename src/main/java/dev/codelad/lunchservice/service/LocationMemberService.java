@@ -40,8 +40,9 @@ public class LocationMemberService {
      * @param userId UUID пользователя из Auth Service
      * @param roleType тип роли
      * @param assignerId UUID назначателя
+     * @return созданный LocationMember
      */
-    public void assign(Long venueId, UUID userId, RoleType roleType, UUID assignerId) {
+    public LocationMember assign(Long venueId, UUID userId, RoleType roleType, UUID assignerId) {
         log.info("[LOCATION_MEMBER] Назначение: venueId={}, userId={}, roleType={}", venueId, userId, roleType);
 
         if (locationMemberRepository.existsByVenueIdAndUserId(venueId, userId)) {
@@ -58,6 +59,7 @@ public class LocationMemberService {
 
         locationMemberRepository.save(member);
         log.info("[LOCATION_MEMBER] Участник назначен: userId={}, venueId={}, roleType={}", userId, venueId, roleType);
+        return member;
     }
 
     /**
@@ -65,8 +67,8 @@ public class LocationMemberService {
      * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER.
      */
     @Transactional
-    public void assignManager(Long venueId, UUID userId, UUID assignerId) {
-        assign(venueId, userId, RoleType.MANAGER, assignerId);
+    public LocationMember assignManager(Long venueId, UUID userId, UUID assignerId) {
+        return assign(venueId, userId, RoleType.MANAGER, assignerId);
     }
 
     /**
@@ -74,8 +76,8 @@ public class LocationMemberService {
      * Доступ: GLOBAL_ADMIN, BAR/BREW_OWNER, LOCATION_MANAGER.
      */
     @Transactional
-    public void assignEmployee(Long venueId, UUID userId, UUID assignerId) {
-        assign(venueId, userId, RoleType.EMPLOYEE, assignerId);
+    public LocationMember assignEmployee(Long venueId, UUID userId, UUID assignerId) {
+        return assign(venueId, userId, RoleType.EMPLOYEE, assignerId);
     }
 
     /**

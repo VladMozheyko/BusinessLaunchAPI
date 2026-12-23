@@ -2,6 +2,7 @@ package dev.codelad.lunchservice.controller;
 
 import dev.codelad.lunchservice.config.swagger.ApiTags;
 import dev.codelad.lunchservice.dto.request.VenueProfileRequest;
+import dev.codelad.lunchservice.dto.response.AssignmentResponse;
 import dev.codelad.lunchservice.dto.response.VenueProfileResponse;
 import dev.codelad.lunchservice.entity.LocationMember;
 import dev.codelad.lunchservice.exception.ForbiddenAccessException;
@@ -12,6 +13,8 @@ import dev.codelad.lunchservice.service.VenueProfileService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -67,12 +71,28 @@ public class VenueProfileController {
         return ResponseEntity.ok(venueProfileService.createOrUpdate(venueId, request));
     }
 
+    @GetMapping("/{id}")
+    @Operation(
+            summary = "Получить карточку заведения",
+            description = "Возвращает активную карточку заведения по ID. " +
+                    "Этот endpoint ПУБЛИЧНЫЙ — не требует авторизации.",
+            tags = {ApiTags.VENUE_PROFILES, ApiTags.USER}
+    )
+    @ApiResponse(responseCode = "200", description = "Карточка найдена")
+    @ApiResponse(responseCode = "404", description = "Карточка не найдена")
+    public ResponseEntity<VenueProfileResponse> getVenueById(
+            @Parameter(description = "ID заведения", required = true)
+            @PathVariable Long id) {
+        log.info("[VENUE] Просмотр карточки заведения: venueId={}", id);
+        return ResponseEntity.ok(venueProfileService.getByVenueId(id));
+    }
+
     @GetMapping("/my")
     @Operation(
             summary = "Получить карточку моего заведения",
             description = "Возвращает активную карточку заведения текущего владельца. " +
                     "Не требует указания ID — возвращается карточка, привязанная к venueId текущего пользователя. " +
-                    "При запросе автоматически подтягивает логотип из Food Service, если он доступен.",
+                    "Логотип берётся из базы данных (обновляется фоновой синхронизацией).",
             tags = {ApiTags.VENUE_PROFILES, ApiTags.BAR_BREW_OWNER}
     )
     @ApiResponse(responseCode = "200", description = "Карточка найдена")
@@ -82,10 +102,6 @@ public class VenueProfileController {
         Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
 
         log.info("[VENUE] Просмотр карточки заведения пользователем: venueId={}", venueId);
-        
-        // Подтягиваем логотип из Food Service (если есть)
-        venueProfileService.syncLogoFromFoodService(venueId);
-        
         return ResponseEntity.ok(venueProfileService.getByVenueId(venueId));
     }
 
@@ -122,9 +138,16 @@ public class VenueProfileController {
                     "Query параметр: `userId` (UUID) — ID пользователя для назначения.",
             tags = {ApiTags.VENUE_PROFILES, ApiTags.BAR_BREW_OWNER}
     )
-    @ApiResponse(responseCode = "200", description = "Manager успешно назначен")
+    @ApiResponse(
+            responseCode = "200",
+            description = "Manager успешно назначен",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = AssignmentResponse.class)
+            )
+    )
     @ApiResponse(responseCode = "409", description = "Пользователь уже назначен на это заведение")
-    public ResponseEntity<Void> assignManager(
+    public ResponseEntity<AssignmentResponse> assignManager(
             @Parameter(description = "UUID пользователя для назначения", required = true)
             @RequestParam UUID userId) {
         securityContextHelper.checkOwnerAccess();
@@ -134,12 +157,19 @@ public class VenueProfileController {
         }
         authorizationService.requireCanAssignManager(venueId);
         
-        String externalIdStr = securityContextHelper.getCurrentExternalId();
-        UUID assignerId = parseExternalId(externalIdStr);
-
-        locationMemberService.assignManager(venueId, userId, assignerId);
+        UUID assignerId = securityContextHelper.getCurrentUserAssignerId();
+        
+        LocationMember member = locationMemberService.assignManager(venueId, userId, assignerId);
         log.info("[LOCATION_MEMBER] Manager назначен: venueId={}, userId={}", venueId, userId);
-        return ResponseEntity.ok().build();
+        
+        AssignmentResponse response = AssignmentResponse.builder()
+                .userId(userId)
+                .roleType(member.getRoleType().name())
+                .assignedAt(member.getAssignedAt())
+                .message("Пользователь успешно назначен на роль Manager")
+                .build();
+        
+        return ResponseEntity.ok(response);
     }
 
     /**
@@ -156,9 +186,16 @@ public class VenueProfileController {
                     "Query параметр: `userId` (UUID) — ID пользователя для назначения.",
             tags = {ApiTags.VENUE_PROFILES, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
-    @ApiResponse(responseCode = "200", description = "Employee успешно назначен")
+    @ApiResponse(
+            responseCode = "200",
+            description = "Employee успешно назначен",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = AssignmentResponse.class)
+            )
+    )
     @ApiResponse(responseCode = "409", description = "Пользователь уже назначен на это заведение")
-    public ResponseEntity<Void> assignEmployee(
+    public ResponseEntity<AssignmentResponse> assignEmployee(
             @Parameter(description = "UUID пользователя для назначения", required = true)
             @RequestParam UUID userId) {
         Long venueId = authorizationService.getCurrentUserVenueId();
@@ -167,12 +204,19 @@ public class VenueProfileController {
         }
         authorizationService.requireCanAssignEmployee(venueId);
         
-        String externalIdStr = securityContextHelper.getCurrentExternalId();
-        UUID assignerId = parseExternalId(externalIdStr);
-
-        locationMemberService.assignEmployee(venueId, userId, assignerId);
+        UUID assignerId = securityContextHelper.getCurrentUserAssignerId();
+        
+        LocationMember member = locationMemberService.assignEmployee(venueId, userId, assignerId);
         log.info("[LOCATION_MEMBER] Employee назначен: venueId={}, userId={}", venueId, userId);
-        return ResponseEntity.ok().build();
+        
+        AssignmentResponse response = AssignmentResponse.builder()
+                .userId(userId)
+                .roleType(member.getRoleType().name())
+                .assignedAt(member.getAssignedAt())
+                .message("Пользователь успешно назначен на роль Employee")
+                .build();
+        
+        return ResponseEntity.ok(response);
     }
 
     /**

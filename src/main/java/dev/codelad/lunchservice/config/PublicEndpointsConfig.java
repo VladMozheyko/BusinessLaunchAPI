@@ -37,8 +37,9 @@ public class PublicEndpointsConfig {
             "/api/v1/auth/login",
             "/api/test-auth/**",
             
-            // Public lunch endpoints (categories - read-only)
+            // Public lunch endpoints (categories - read-only, venue profiles - read-only by ID)
             "/api/v1/lunch/categories",
+            "/api/v1/lunch/venue/{id}",
             
             // Public combo booking endpoints (cancel by code, lookup by phone)
             "/api/v1/lunch/combo-booking/cancel-by-code",
@@ -60,6 +61,20 @@ public class PublicEndpointsConfig {
             if (pattern.endsWith("/**")) {
                 String basePath = pattern.substring(0, pattern.length() - 3);
                 if (uri.startsWith(basePath)) {
+                    return true;
+                }
+            }
+
+            // Совпадение по паттерну с {param} (например /api/v1/lunch/venue/{id})
+            if (pattern.contains("{")) {
+                // Заменяем {param} на [^/]+ для regex
+                String regex = pattern.replaceAll("\\{[^}]+\\}", "[^/]+");
+                if (uri.matches(regex)) {
+                    // Исключаем специальные path params
+                    String paramValue = uri.substring(uri.lastIndexOf("/") + 1);
+                    if ("my".equals(paramValue) || "manager".equals(paramValue) || "employee".equals(paramValue)) {
+                        return false;
+                    }
                     return true;
                 }
             }

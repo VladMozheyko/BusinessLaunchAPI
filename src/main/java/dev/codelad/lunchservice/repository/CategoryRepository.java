@@ -13,6 +13,11 @@ import java.util.List;
 public interface CategoryRepository extends JpaRepository<Category, Long> {
 
     /**
+     * Проверить, существует ли категория с указанным названием для заведения.
+     */
+    boolean existsByNameAndVenueProfileId(String name, Long venueProfileId);
+
+    /**
      * Найти все категории для заведения (включая скрытые).
      */
     List<Category> findByVenueProfile(VenueProfile venueProfile);

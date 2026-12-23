@@ -27,7 +27,7 @@ public class Category {
      * Карточка заведения, к которой привязана категория.
      * Один VenueProfile может иметь несколько категорий.
      */
-    @ManyToOne(fetch = FetchType.LAZY)
+    @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "venue_profile_id", nullable = false, referencedColumnName = "id")
     private VenueProfile venueProfile;
 

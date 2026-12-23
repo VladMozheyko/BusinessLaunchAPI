@@ -146,6 +146,24 @@ public class SecurityContextHelper {
     }
 
     /**
+     * Получить UUID назначателя (для LocationMember.assignedBy).
+     * Для Bar Auth: конвертирует authUserId (Long) в UUID.
+     * Для Auth Service: возвращает userId (UUID).
+     */
+    public UUID getCurrentUserAssignerId() {
+        AuthenticatedUser user = getAuthenticatedUser();
+        if (user == null) {
+            return null;
+        }
+        // Для Bar Auth используем authUserId (Long) и конвертируем в UUID
+        if (user.getAuthUserId() != null) {
+            return UUID.nameUUIDFromBytes(user.getAuthUserId().toString().getBytes());
+        }
+        // Для Auth Service используем userId
+        return user.getUserId();
+    }
+
+    /**
      * Получить текущего пользователя (strict — выбрасывает исключение если не аутентифицирован).
      */
     public AuthenticatedUser getCurrentUser() {

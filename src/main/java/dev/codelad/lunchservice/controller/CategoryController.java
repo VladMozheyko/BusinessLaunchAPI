@@ -42,17 +42,17 @@ public class CategoryController {
     @PostMapping("/category")
     @Operation(
             summary = "Создание категории",
-            description = "Создаёт новую категорию блюд. Проверяет существование заведения через venue-service.",
+            description = "Создаёт новую категорию блюд. venueId берётся из JWT токена текущего пользователя.",
             tags = {ApiTags.CATEGORIES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
     @ApiResponse(responseCode = "201", description = "Категория успешно создана")
     @ApiResponse(responseCode = "400", description = "Ошибка валидации данных")
-    @ApiResponse(responseCode = "404", description = "Заведение не найдено")
     public ResponseEntity<CategoryResponse> createCategory(
             @Parameter(description = "Данные для создания категории", required = true)
             @Valid @RequestBody CreateCategoryRequest request) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        Category category = categoryService.createCategory(request);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        Category category = categoryService.createCategory(request, venueId);
         return ResponseEntity.status(HttpStatus.CREATED).body(CategoryResponse.from(category));
     }
 
@@ -61,8 +61,9 @@ public class CategoryController {
             summary = "Получить все категории с блюдами",
             description = "Возвращает все категории для заведения вместе со всеми блюдами. " +
                     "Параметры: includeHiddenCategories - включать скрытые категории, " +
-                    "includeHiddenDishes - включать скрытые блюда.",
-            tags = {ApiTags.CATEGORIES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER, ApiTags.USER}
+                    "includeHiddenDishes - включать скрытые блюда. " +
+                    "Этот endpoint ПУБЛИЧНЫЙ — не требует авторизации.",
+            tags = {ApiTags.CATEGORIES, ApiTags.USER}
     )
     @ApiResponse(responseCode = "200", description = "Список категорий с блюдами")
     public ResponseEntity<List<CategoryFullResponse>> getAllCategoriesWithDishes(
@@ -86,17 +87,17 @@ public class CategoryController {
     @GetMapping("/category/my")
     @Operation(
             summary = "Получить все мои категории для заведения",
-            description = "Возвращает все категории для указанного заведения. " +
+            description = "Возвращает все категории для заведения текущего пользователя. " +
+                    "venueId берётся из JWT токена. " +
                     "includeHidden - включать скрытые категории (по умолчанию false).",
             tags = {ApiTags.CATEGORIES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
     @ApiResponse(responseCode = "200", description = "Список категорий")
     public List<CategoryResponse> findMyCategoriesByVenueId(
-            @Parameter(description = "ID заведения", required = true)
-            @RequestParam Long venueId,
             @Parameter(description = "Включать скрытые категории (по умолчанию false)")
             @RequestParam(defaultValue = "false") boolean includeHidden) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
         return categoryService.findByVenueId(venueId, includeHidden);
     }
 
@@ -120,17 +121,19 @@ public class CategoryController {
     @DeleteMapping("/category/{id}/hard")
     @Operation(
             summary = "Физическое удаление категории",
-            description = "Полное физическое удаление категории вместе со всеми связанными блюдами. Только для GLOBAL_ADMIN.",
-            tags = {ApiTags.CATEGORIES, ApiTags.GLOBAL_ADMIN}
+            description = "Полное физическое удаление категории вместе со всеми связанными блюдами. " +
+                    "Только для BAR/BREW OWNER. " +
+                    "Только владелец категории может её удалить.",
+            tags = {ApiTags.CATEGORIES, ApiTags.BAR_BREW_OWNER}
     )
     @ApiResponse(responseCode = "204", description = "Категория физически удалена")
     @ApiResponse(responseCode = "404", description = "Категория не найдена")
-    @ApiResponse(responseCode = "409", description = "Нельзя удалить: есть скрытая категория")
     public ResponseEntity<Void> hardDeleteCategory(
             @Parameter(description = "ID категории", required = true)
             @PathVariable Long id) {
-        securityContextHelper.checkGlobalAdminAccess();
-        categoryService.hardDeleteCategory(id);
+        securityContextHelper.checkOwnerAccess();
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        categoryService.hardDeleteCategory(id, venueId);
         return ResponseEntity.noContent().build();
     }
 }

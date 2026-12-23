@@ -15,7 +15,6 @@ import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,7 +27,6 @@ public class CategoryService {
 
     private final CategoryRepository categoryRepository;
     private final VenueClient venueClient;
-    private final FoodSyncService foodSyncService;
     private final VenueProfileRepository venueProfileRepository;
 
     @Value("${app.venue.check-enabled:false}")
@@ -38,24 +36,32 @@ public class CategoryService {
      * Создать категорию для заведения.
      */
     @Transactional
-    public Category createCategory(CreateCategoryRequest categoryRequest) {
+    public Category createCategory(CreateCategoryRequest categoryRequest, Long venueId) {
         // Находим VenueProfile по venueId
-        VenueProfile venueProfile = venueProfileRepository.findByVenueId(categoryRequest.getVenueId())
+        VenueProfile venueProfile = venueProfileRepository.findByVenueId(venueId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Заведение с ID: " + categoryRequest.getVenueId() + " не найдено"));
+                        "Заведение с ID: " + venueId + " не найдено"));
 
         if (venueCheckEnabled) {
             try {
-                venueClient.getVenue(categoryRequest.getVenueId());
+                venueClient.getVenue(venueId);
             } catch (FeignException e) {
                 log.error("[VENUE_CHECK_FAILED] Не удалось проверить venue {}: {}",
-                        categoryRequest.getVenueId(), e.getMessage());
+                        venueId, e.getMessage());
                 throw new ResourceNotFoundException(
-                        "Заведение с ID: " + categoryRequest.getVenueId() + " не существует или недоступно"
+                        "Заведение с ID: " + venueId + " не существует или недоступно"
                 );
             }
         } else {
             log.debug("[VENUE_CHECK] Проверка venue отключена (local/dev режим)");
+        }
+
+        // Проверяем уникальность названия категории для заведения
+        boolean exists = categoryRepository.existsByNameAndVenueProfileId(
+                categoryRequest.getName(), venueProfile.getId());
+        if (exists) {
+            throw new ValidationException(
+                    "Категория с названием '" + categoryRequest.getName() + "' уже существует для этого заведения");
         }
 
         Category category = new Category();
@@ -67,17 +73,13 @@ public class CategoryService {
 
     /**
      * Получить все категории для заведения с фильтрацией по hidden.
-     * При первом запросе или если последняя синхронизация > 24 часов — запускает lazy sync.
      */
     @Transactional(readOnly = true)
     public List<CategoryResponse> findByVenueId(Long venueId, boolean includeHidden) {
         VenueProfile venueProfile = venueProfileRepository.findByVenueId(venueId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Заведение с ID: " + venueId + " не найдено"));
-        
-        // Lazy sync: проверяем, нужна ли синхронизация
-        triggerLazySyncIfNeeded(venueId);
-        
+
         List<Category> categories = categoryRepository.findByVenueProfileAndIncludeHidden(venueProfile, includeHidden);
         return categories.stream()
                 .map(CategoryResponse::from)
@@ -86,25 +88,21 @@ public class CategoryService {
 
     /**
      * Получить все категории с блюдами для заведения.
-     * При первом запросе или если последняя синхронизация > 24 часов — запускает lazy sync.
      */
     @Transactional(readOnly = true)
     public List<CategoryFullResponse.CategoryWithDishes> findAllWithDishes(
             Long venueId, boolean includeHiddenCategories, boolean includeHiddenDishes) {
-        
+
         VenueProfile venueProfile = venueProfileRepository.findByVenueId(venueId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Заведение с ID: " + venueId + " не найдено"));
-        
-        // Lazy sync: проверяем, нужна ли синхронизация
-        triggerLazySyncIfNeeded(venueId);
-        
+
         log.info("[CATEGORY_FULL] Получение всех категорий с блюдами для venueId={}, includeHiddenCategories={}, includeHiddenDishes={}",
                 venueId, includeHiddenCategories, includeHiddenDishes);
-        
+
         List<Category> categories = categoryRepository.findByVenueProfileWithDishesAndIncludeHidden(
                 venueProfile, includeHiddenCategories);
-        
+
         return categories.stream()
                 .map(cat -> {
                     List<Dish> dishes = cat.getDishes() != null ? cat.getDishes() : List.of();
@@ -125,23 +123,6 @@ public class CategoryService {
     }
 
     /**
-     * Запустить синхронизацию, если она нужна.
-     * Запускается асинхронно, чтобы не блокировать запрос.
-     */
-    @Async("foodSyncExecutor")
-    public void triggerLazySyncIfNeeded(Long venueId) {
-        try {
-            if (foodSyncService.needsSync(venueId)) {
-                log.info("[LAZY_SYNC] Запуск lazy sync для venueId={}", venueId);
-                foodSyncService.syncMenu(venueId, "LAZY");
-                log.info("[LAZY_SYNC] Завершена для venueId={}", venueId);
-            }
-        } catch (Exception e) {
-            log.warn("[LAZY_SYNC_WARN] Ошибка lazy sync для venueId={}: {}", venueId, e.getMessage());
-        }
-    }
-
-    /**
      * Переключить статус видимости категории (toggle hidden).
      * Если скрыта → покажет, если скрыта → скроет.
      */
@@ -154,34 +135,39 @@ public class CategoryService {
         boolean newHiddenState = !Boolean.TRUE.equals(category.getHidden());
         category.setHidden(newHiddenState);
         Category saved = categoryRepository.save(category);
-        
+
         if (newHiddenState) {
             log.info("[CATEGORY_HIDDEN] Категория {} скрыта", categoryId);
         } else {
             log.info("[CATEGORY_SHOWN] Категория {} показана", categoryId);
         }
-        
+
         return saved;
     }
 
     /**
-     * Физическое удаление категории (только GLOBAL_ADMIN).
+     * Физическое удаление категории по ID (только для BAR/BREW OWNER).
      */
     @Transactional
-    public void hardDeleteCategory(Long categoryId) {
+    public void hardDeleteCategory(Long categoryId, Long venueId) {
         Category category = categoryRepository.findById(categoryId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Категория с ID " + categoryId + " не найдена"));
 
+        // Проверяем, что категория принадлежит заведению текущего пользователя
+        if (!category.getVenueProfile().getVenueId().equals(venueId)) {
+            throw new ValidationException("Категория не принадлежит вашему заведению");
+        }
+
         categoryRepository.delete(category);
-        log.info("[CATEGORY_HARD_DELETED] Категория {} физически удалена", categoryId);
+        log.info("[CATEGORY_HARD_DELETED] Категория {} физически удалена для venueId={}", categoryId, venueId);
     }
 
     public List<Category> getAllCategories(Long venueId) {
         VenueProfile venueProfile = venueProfileRepository.findByVenueId(venueId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Заведение с ID: " + venueId + " не найдено"));
-        
+
         log.info("[CATEGORY_GET_ALL] Получение всех категорий для venueId={}", venueId);
         return categoryRepository.findByVenueProfile(venueProfile);
     }
