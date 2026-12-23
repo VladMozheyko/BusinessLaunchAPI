@@ -5,7 +5,7 @@ import dev.codelad.lunchservice.dto.request.UpdateVenueSettingsRequest;
 import dev.codelad.lunchservice.dto.response.VenueSettingsResponse;
 import dev.codelad.lunchservice.entity.ComboBooking;
 import dev.codelad.lunchservice.entity.LunchBooking;
-import dev.codelad.lunchservice.security.PermissionService;
+import dev.codelad.lunchservice.security.SecurityContextHelper;
 import dev.codelad.lunchservice.service.VenueSettingsService;
 import dev.codelad.lunchservice.task.BookingCleanupTask;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,7 +34,7 @@ public class VenueSettingsController {
 
     private final VenueSettingsService venueSettingsService;
     private final BookingCleanupTask bookingCleanupTask;
-    private final PermissionService permissionService;
+    private final SecurityContextHelper securityContextHelper;
 
     // ==================== НАСТРОЙКИ ЗАВЕДЕНИЯ ====================
 
@@ -52,7 +52,7 @@ public class VenueSettingsController {
             @Parameter(description = "ID заведения", required = true)
             @PathVariable Long venueId) {
 
-        permissionService.checkOwnerAccess();
+        securityContextHelper.checkOwnerAccess();
 
         log.info("Запрос настроек для venueId={}", venueId);
         VenueSettingsResponse settings = venueSettingsService.getSettings(venueId);
@@ -74,7 +74,7 @@ public class VenueSettingsController {
             @PathVariable Long venueId,
             @Valid @RequestBody UpdateVenueSettingsRequest request) {
 
-        permissionService.checkOwnerAccess();
+        securityContextHelper.checkOwnerAccess();
 
         log.info("Обновление настроек для venueId={}", venueId);
         VenueSettingsResponse settings = venueSettingsService.updateSettings(venueId, request);
@@ -101,7 +101,7 @@ public class VenueSettingsController {
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable UUID bookingId) {
 
-        permissionService.checkOwnerAccess();
+        securityContextHelper.checkOwnerAccess();
 
         log.info("Восстановление lunch бронирования {} из NO_SHOW", bookingId);
         LunchBooking restored = bookingCleanupTask.restoreLunchBookingFromNoShow(bookingId);
@@ -125,7 +125,7 @@ public class VenueSettingsController {
             @Parameter(description = "ID combo бронирования", required = true)
             @PathVariable UUID bookingId) {
 
-        permissionService.checkOwnerAccess();
+        securityContextHelper.checkOwnerAccess();
 
         log.info("Восстановление combo бронирования {} из NO_SHOW", bookingId);
         ComboBooking restored = bookingCleanupTask.restoreComboBookingFromNoShow(bookingId);

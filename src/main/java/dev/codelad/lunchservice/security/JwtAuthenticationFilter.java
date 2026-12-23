@@ -294,12 +294,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
+        // Получаем subject (externalId) — для UUID форматом
+        String externalId = claims.getSubject();
+
         // Ищем пользователя в БД по externalId (создаём если не найден).
         // Обновление lastLoginAt выполняется только при первом появлении пользователя,
         // чтобы не писать в БД на каждый аутентифицированный запрос.
         final Role finalRole = role;
         final Long finalVenueId = venueId;
-        final String finalExternalId = authUserIdStr;
+        final String finalExternalId = externalId;
 
         User user = userRepository.findByExternalId(finalExternalId)
                 .orElseGet(() -> bootstrapUserFromBarAuth(finalExternalId, finalRole, finalVenueId));
@@ -312,7 +315,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         return AuthenticatedUser.builder()
                 .userId(null)
-                .externalId(authUserIdStr) // externalId теперь String
+                .externalId(externalId) // externalId теперь UUID из subject
                 .email(null) // email больше не хранится в JWT
                 .role(role)
                 .authorities(authorities)

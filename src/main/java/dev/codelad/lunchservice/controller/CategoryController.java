@@ -5,7 +5,7 @@ import dev.codelad.lunchservice.dto.request.CreateCategoryRequest;
 import dev.codelad.lunchservice.dto.response.CategoryFullResponse;
 import dev.codelad.lunchservice.dto.response.CategoryResponse;
 import dev.codelad.lunchservice.entity.Category;
-import dev.codelad.lunchservice.security.PermissionService;
+import dev.codelad.lunchservice.security.SecurityContextHelper;
 import dev.codelad.lunchservice.service.CategoryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -37,7 +37,7 @@ import java.util.List;
 public class CategoryController {
 
     private final CategoryService categoryService;
-    private final PermissionService permissionService;
+    private final SecurityContextHelper securityContextHelper;
 
     @PostMapping("/category")
     @Operation(
@@ -51,7 +51,7 @@ public class CategoryController {
     public ResponseEntity<CategoryResponse> createCategory(
             @Parameter(description = "Данные для создания категории", required = true)
             @Valid @RequestBody CreateCategoryRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Category category = categoryService.createCategory(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(CategoryResponse.from(category));
     }
@@ -96,7 +96,7 @@ public class CategoryController {
             @RequestParam Long venueId,
             @Parameter(description = "Включать скрытые категории (по умолчанию false)")
             @RequestParam(defaultValue = "false") boolean includeHidden) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         return categoryService.findByVenueId(venueId, includeHidden);
     }
 
@@ -112,7 +112,7 @@ public class CategoryController {
     public ResponseEntity<CategoryResponse> toggleCategory(
             @Parameter(description = "ID категории", required = true)
             @PathVariable Long id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Category category = categoryService.toggleCategory(id);
         return ResponseEntity.ok(CategoryResponse.from(category));
     }
@@ -129,7 +129,7 @@ public class CategoryController {
     public ResponseEntity<Void> hardDeleteCategory(
             @Parameter(description = "ID категории", required = true)
             @PathVariable Long id) {
-        permissionService.checkGlobalAdminAccess();
+        securityContextHelper.checkGlobalAdminAccess();
         categoryService.hardDeleteCategory(id);
         return ResponseEntity.noContent().build();
     }

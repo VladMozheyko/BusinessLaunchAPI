@@ -56,9 +56,8 @@ public class TestJwtUtil {
      * Сгенерировать JWT токен для Global Admin (Bar Auth).
      */
     public static String generateGlobalAdminToken() {
-        String externalId = "00000000-0000-0000-0000-000000000001";
         return Jwts.builder()
-                .subject(externalId)
+                .subject("00000000-0000-0000-0000-000000000001")
                 .claim("user_id", 1L)
                 .claim("user_type", "admin")
                 .issuedAt(new Date())
@@ -71,7 +70,7 @@ public class TestJwtUtil {
      * Сгенерировать JWT токен для Bar Owner.
      */
     public static String generateBarOwnerToken(Long venueId) {
-        String externalId = "00000000-0000-0000-0000-000000002001";
+        String externalId = UUID.randomUUID().toString();
         return Jwts.builder()
                 .subject(externalId)
                 .claim("user_id", 2001L)
@@ -87,7 +86,7 @@ public class TestJwtUtil {
      * Сгенерировать JWT токен для Brew Owner.
      */
     public static String generateBrewOwnerToken(Long venueId) {
-        String externalId = "00000000-0000-0000-0000-000000002002";
+        String externalId = UUID.randomUUID().toString();
         return Jwts.builder()
                 .subject(externalId)
                 .claim("user_id", 2002L)

@@ -7,7 +7,7 @@ import dev.codelad.lunchservice.dto.request.UpdateDishRequest;
 import dev.codelad.lunchservice.dto.request.UpdateFreeAddonRequest;
 import dev.codelad.lunchservice.dto.response.DishResponse;
 import dev.codelad.lunchservice.entity.Dish;
-import dev.codelad.lunchservice.security.PermissionService;
+import dev.codelad.lunchservice.security.SecurityContextHelper;
 import dev.codelad.lunchservice.service.DishService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -41,7 +41,7 @@ import java.util.UUID;
 public class DishController {
 
     private final DishService dishService;
-    private final PermissionService permissionService;
+    private final SecurityContextHelper securityContextHelper;
 
     @PostMapping("/dish")
     @Operation(
@@ -55,7 +55,7 @@ public class DishController {
     public ResponseEntity<DishResponse> createDish(
             @Parameter(description = "Данные для создания блюда", required = true)
             @Valid @RequestBody CreateDishRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Dish dish = dishService.createDish(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(DishResponse.from(dish));
     }
@@ -70,7 +70,7 @@ public class DishController {
     public List<DishResponse> findByCategoryId(
             @Parameter(description = "ID категории", required = true)
             @RequestParam Long categoryId) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         return dishService.findByCategoryId(categoryId);
     }
 
@@ -84,7 +84,7 @@ public class DishController {
     public List<DishResponse> findMyDishesByVenueId(
             @Parameter(description = "ID заведения", required = true)
             @RequestParam Long venueId) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         return dishService.findByVenueId(venueId);
     }
 
@@ -101,7 +101,7 @@ public class DishController {
             @PathVariable UUID id,
             @Parameter(description = "Новые значения price/weight/weightUnit", required = true)
             @Valid @RequestBody UpdateDishRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Dish dish = dishService.updateDish(id, request);
         return ResponseEntity.ok(DishResponse.from(dish));
     }
@@ -119,7 +119,7 @@ public class DishController {
             @PathVariable UUID id,
             @Parameter(description = "Новое значение isAvailable", required = true)
             @Valid @RequestBody UpdateAvailabilityRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Dish dish = dishService.updateAvailability(id, request);
         return ResponseEntity.ok(DishResponse.from(dish));
     }
@@ -137,7 +137,7 @@ public class DishController {
             @PathVariable UUID id,
             @Parameter(description = "Новое значение isFreeAddon", required = true)
             @Valid @RequestBody UpdateFreeAddonRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Dish dish = dishService.updateFreeAddon(id, request);
         return ResponseEntity.ok(DishResponse.from(dish));
     }
@@ -153,7 +153,7 @@ public class DishController {
     public ResponseEntity<Void> hideDish(
             @Parameter(description = "UUID блюда", required = true)
             @PathVariable UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         dishService.hideDish(id);
         return ResponseEntity.noContent().build();
     }
@@ -170,7 +170,7 @@ public class DishController {
     public ResponseEntity<Void> hardDeleteDish(
             @Parameter(description = "UUID блюда", required = true)
             @PathVariable UUID id) {
-        permissionService.checkGlobalAdminAccess();
+        securityContextHelper.checkGlobalAdminAccess();
         dishService.hardDeleteDish(id);
         return ResponseEntity.noContent().build();
     }

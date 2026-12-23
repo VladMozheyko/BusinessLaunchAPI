@@ -243,7 +243,7 @@ public class VenueProfileService {
     }
 
     /**
-     * Удалить карточку заведения.
+     * Удалить карточку заведения по ID.
      */
     @Transactional
     public void delete(Long id) {
@@ -252,5 +252,17 @@ public class VenueProfileService {
 
         venueProfileRepository.delete(profile);
         log.info("[VENUE] Карточка заведения {} удалена", id);
+    }
+
+    /**
+     * Удалить карточку заведения по venueId (из JWT).
+     */
+    @Transactional
+    public void deleteByVenueId(Long venueId) {
+        VenueProfile profile = venueProfileRepository.findByVenueId(venueId)
+                .orElseThrow(() -> new ResourceNotFoundException("Карточка заведения не найдена с venueId: " + venueId));
+
+        venueProfileRepository.delete(profile);
+        log.info("[VENUE] Карточка заведения venueId={} удалена", venueId);
     }
 }

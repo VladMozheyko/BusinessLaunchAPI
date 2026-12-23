@@ -8,7 +8,6 @@ import dev.codelad.lunchservice.dto.response.ComboFullResponse;
 import dev.codelad.lunchservice.dto.response.ComboResponse;
 import dev.codelad.lunchservice.entity.Combo;
 import dev.codelad.lunchservice.entity.VenueProfile;
-import dev.codelad.lunchservice.security.PermissionService;
 import dev.codelad.lunchservice.security.SecurityContextHelper;
 import dev.codelad.lunchservice.service.ComboService;
 import dev.codelad.lunchservice.service.VenueProfileService;
@@ -45,7 +44,6 @@ public class ComboController {
     private final ComboService comboService;
     private final VenueProfileService venueProfileService;
     private final SecurityContextHelper securityContextHelper;
-    private final PermissionService permissionService;
 
     @GetMapping("/combo")
     @Operation(
@@ -90,7 +88,7 @@ public class ComboController {
     public ResponseEntity<ComboResponse> createCombo(
             @Parameter(description = "Данные для создания комбо", required = true)
             @Valid @RequestBody CreateComboRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
         VenueProfile venueProfile = venueProfileService.getOrCreateVenueProfile(venueId);
         Combo combo = comboService.createCombo(request, venueProfile);
@@ -108,7 +106,7 @@ public class ComboController {
     )
     @ApiResponse(responseCode = "200", description = "Список комбо")
     public List<ComboResponse> findMyCombosByVenueId() {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
         VenueProfile venueProfile = venueProfileService.getOrCreateVenueProfile(venueId);
 
@@ -132,7 +130,7 @@ public class ComboController {
             @PathVariable Long id,
             @Parameter(description = "Новое значение isActive", required = true)
             @Valid @RequestBody UpdateComboStatusRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Combo combo = comboService.updateComboStatus(id, request);
         return ResponseEntity.ok(ComboResponse.from(combo));
     }
@@ -153,7 +151,7 @@ public class ComboController {
             @PathVariable Long id,
             @Parameter(description = "Новые значения name, price, dailyLimit", required = true)
             @Valid @RequestBody UpdateComboRequest request) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         Combo combo = comboService.updateCombo(id, request);
         return ResponseEntity.ok(ComboResponse.from(combo));
     }
@@ -174,7 +172,7 @@ public class ComboController {
     public ResponseEntity<Void> hideCombo(
             @Parameter(description = "ID комбо", required = true)
             @PathVariable Long id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         comboService.hideCombo(id);
         return ResponseEntity.noContent().build();
     }
@@ -195,7 +193,7 @@ public class ComboController {
     public ResponseEntity<Void> hardDeleteCombo(
             @Parameter(description = "ID комбо", required = true)
             @PathVariable Long id) {
-        permissionService.checkGlobalAdminAccess();
+        securityContextHelper.checkGlobalAdminAccess();
         comboService.hardDeleteCombo(id);
         return ResponseEntity.noContent().build();
     }

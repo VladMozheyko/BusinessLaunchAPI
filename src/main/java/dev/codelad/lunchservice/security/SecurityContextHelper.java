@@ -1,5 +1,6 @@
 package dev.codelad.lunchservice.security;
 
+import dev.codelad.lunchservice.exception.ForbiddenAccessException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -96,6 +97,52 @@ public class SecurityContextHelper {
      */
     public boolean isOwner() {
         return isBarOwner() || isBrewOwner();
+    }
+
+    // ==================== AUTHORIZATION CHECKS ====================
+
+    /**
+     * Проверить что пользователь является GLOBAL_ADMIN.
+     * Выбрасывает ForbiddenAccessException если нет доступа.
+     */
+    public void checkGlobalAdminAccess() {
+        if (!hasRole(Role.ROLE_GLOBAL_ADMIN)) {
+            throw new ForbiddenAccessException("Доступен только для GLOBAL_ADMIN");
+        }
+    }
+
+    /**
+     * Проверить что пользователь является BAR_OWNER или BREW_OWNER.
+     * Выбрасывает ForbiddenAccessException если нет доступа.
+     */
+    public void checkOwnerAccess() {
+        AuthenticatedUser user = getCurrentUser();
+        if (!user.isOwner()) {
+            throw new ForbiddenAccessException("Доступлен только для BAR_OWNER и BREW_OWNER");
+        }
+    }
+
+    /**
+     * Проверить что пользователь является GLOBAL_ADMIN, BAR_OWNER или BREW_OWNER.
+     * Выбрасывает ForbiddenAccessException если нет доступа.
+     */
+    public void checkGlobalAdminOrOwnerAccess() {
+        AuthenticatedUser user = getCurrentUser();
+        boolean hasAccess = hasRole(Role.ROLE_GLOBAL_ADMIN) || user.isOwner();
+        if (!hasAccess) {
+            throw new ForbiddenAccessException("Доступ запрещён");
+        }
+    }
+
+    /**
+     * Проверить что пользователь аутентифицирован.
+     * Выбрасывает IllegalStateException если не аутентифицирован.
+     */
+    public void checkAuthenticated() {
+        AuthenticatedUser user = getAuthenticatedUser();
+        if (user == null) {
+            throw new IllegalStateException("Пользователь не аутентифицирован");
+        }
     }
 
     /**

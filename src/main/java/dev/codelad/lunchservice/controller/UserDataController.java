@@ -2,7 +2,6 @@ package dev.codelad.lunchservice.controller;
 
 import dev.codelad.lunchservice.config.swagger.ApiTags;
 import dev.codelad.lunchservice.security.AuthenticatedUser;
-import dev.codelad.lunchservice.security.PermissionService;
 import dev.codelad.lunchservice.security.SecurityContextHelper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -24,7 +23,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserDataController {
 
     private final dev.codelad.lunchservice.service.UserDataService userDataService;
-    private final PermissionService permissionService;
     private final SecurityContextHelper securityContextHelper;
 
     /**
@@ -53,7 +51,7 @@ public class UserDataController {
     @ApiResponse(responseCode = "404", description = "Пользователь не найден")
     public ResponseEntity<UserDataDeletionResponse> deleteMyData() {
         // Проверка авторизации
-        permissionService.checkAuthenticated();
+        securityContextHelper.checkAuthenticated();
 
         // Получение текущего пользователя
         AuthenticatedUser currentUser = securityContextHelper.getCurrentUser();

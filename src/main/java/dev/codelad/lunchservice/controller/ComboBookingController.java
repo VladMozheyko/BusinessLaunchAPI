@@ -1,7 +1,7 @@
 package dev.codelad.lunchservice.controller;
 
 import dev.codelad.lunchservice.config.swagger.ApiTags;
-import dev.codelad.lunchservice.security.PermissionService;
+import dev.codelad.lunchservice.security.SecurityContextHelper;
 import dev.codelad.lunchservice.security.limiter.InMemoryRateLimiter;
 import dev.codelad.lunchservice.dto.request.CancelByCodeRequest;
 import dev.codelad.lunchservice.dto.request.CancelByPhoneRequest;
@@ -40,7 +40,7 @@ public class ComboBookingController {
 
     private final ComboBookingService comboBookingService;
     private final InMemoryRateLimiter rateLimiter;
-    private final PermissionService permissionService;
+    private final SecurityContextHelper securityContextHelper;
 
     @PostMapping("/combo-booking")
     @Operation(
@@ -153,7 +153,7 @@ public class ComboBookingController {
     )
     @ApiResponse(responseCode = "200", description = "Список бронирований получен")
     public ResponseEntity<List<ComboBookingResponse>> getMyComboBookings() {
-        permissionService.checkAuthenticated();
+        securityContextHelper.checkAuthenticated();
         List<ComboBooking> bookings = comboBookingService.getUserBookings();
         List<ComboBookingResponse> responses = bookings.stream()
                 .map(ComboBookingResponse::from)
@@ -176,7 +176,7 @@ public class ComboBookingController {
     public ResponseEntity<ComboBookingResponse> approveComboBooking(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         ComboBooking approved = comboBookingService.approveBooking(id);
         return ResponseEntity.ok(ComboBookingResponse.from(approved));
     }
@@ -196,7 +196,7 @@ public class ComboBookingController {
     public ResponseEntity<ComboBookingResponse> completeComboBooking(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         ComboBooking completed = comboBookingService.completeBooking(id);
         return ResponseEntity.ok(ComboBookingResponse.from(completed));
     }
@@ -216,7 +216,7 @@ public class ComboBookingController {
     public ResponseEntity<ComboBookingResponse> cancelComboBookingByAdmin(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         ComboBooking cancelled = comboBookingService.cancelByAdmin(id);
         return ResponseEntity.ok(ComboBookingResponse.from(cancelled));
     }
@@ -237,7 +237,7 @@ public class ComboBookingController {
     public ResponseEntity<ComboBookingResponse> markComboNoShow(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         ComboBooking marked = comboBookingService.markNoShow(id);
         return ResponseEntity.ok(ComboBookingResponse.from(marked));
     }

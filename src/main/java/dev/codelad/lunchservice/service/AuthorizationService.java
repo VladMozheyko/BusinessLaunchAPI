@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -264,6 +265,34 @@ public class AuthorizationService {
     }
 
     // ==================== HELPERS ====================
+
+    /**
+     * Получить venueId текущего пользователя.
+     * Для BAR/BREW_OWNER — venueId из JWT.
+     * Для LOCATION_MANAGER/EMPLOYEE — venueId из LocationMember.
+     *
+     * @return venueId или null если не найден
+     */
+    public Long getCurrentUserVenueId() {
+        AuthenticatedUser user = securityContextHelper.getAuthenticatedUser();
+        if (user == null) {
+            return null;
+        }
+
+        // 1. BAR/BREW_OWNER — venueId из JWT
+        if (user.isOwner()) {
+            return user.getVenueId();
+        }
+
+        // 2. LOCATION_MANAGER/EMPLOYEE — venueId из LocationMember
+        UUID userId = getCurrentUserId();
+        if (userId == null) {
+            return null;
+        }
+
+        List<Long> venueIds = locationMemberService.findVenueIdsByUserId(userId);
+        return venueIds.isEmpty() ? null : venueIds.get(0);
+    }
 
     /**
      * Получить UUID текущего пользователя из SecurityContext.

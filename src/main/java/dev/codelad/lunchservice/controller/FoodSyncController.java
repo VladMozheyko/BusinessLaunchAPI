@@ -2,7 +2,7 @@ package dev.codelad.lunchservice.controller;
 
 import dev.codelad.lunchservice.config.swagger.ApiTags;
 import dev.codelad.lunchservice.entity.FoodSyncStatus;
-import dev.codelad.lunchservice.security.PermissionService;
+import dev.codelad.lunchservice.security.SecurityContextHelper;
 import dev.codelad.lunchservice.service.FoodSyncService;
 import dev.codelad.lunchservice.service.FoodSyncService.FoodSyncResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,7 +34,7 @@ import java.time.format.DateTimeFormatter;
 public class FoodSyncController {
 
     private final FoodSyncService foodSyncService;
-    private final PermissionService permissionService;
+    private final SecurityContextHelper securityContextHelper;
 
     /**
      * Запустить синхронизацию меню из Food Service.
@@ -55,7 +55,7 @@ public class FoodSyncController {
             @Parameter(description = "ID заведения", required = true)
             @PathVariable Long venueId) {
         
-        permissionService.checkOwnerAccess();
+        securityContextHelper.checkOwnerAccess();
         
         log.info("Запуск синхронизации меню для venueId={}", venueId);
         FoodSyncResult result = foodSyncService.syncMenu(venueId, "MANUAL");
@@ -87,7 +87,7 @@ public class FoodSyncController {
             @Parameter(description = "ID заведения", required = true)
             @PathVariable Long venueId) {
         
-        permissionService.checkOwnerAccess();
+        securityContextHelper.checkOwnerAccess();
         
         log.info("Запуск синхронизации логотипа для venueId={}", venueId);
         
@@ -123,7 +123,7 @@ public class FoodSyncController {
             @Parameter(description = "ID заведения", required = true)
             @PathVariable Long venueId) {
         
-        permissionService.checkOwnerAccess();
+        securityContextHelper.checkOwnerAccess();
         
         log.info("Запрос статуса синхронизации для venueId={}", venueId);
         

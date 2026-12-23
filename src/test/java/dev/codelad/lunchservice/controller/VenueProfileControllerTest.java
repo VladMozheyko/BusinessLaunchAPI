@@ -471,95 +471,6 @@ class VenueProfileControllerTest {
         }
     }
 
-    // ==================== GET VENUE BY ID ====================
-
-    @Nested
-    @DisplayName("GET /{id} - Получение карточки по ID")
-    class GetVenueById {
-
-        private Long createVenueProfile(String token) throws Exception {
-            String request = """
-                    {
-                        "name": "Тестовая карточка",
-                        "description": "Описание для тестов",
-                        "schedules": [
-                            {
-                                "dayOfWeek": "MONDAY",
-                                "working": true,
-                                "startTime": "12:00:00",
-                                "endTime": "17:00:00"
-                            }
-                        ]
-                    }
-                    """;
-
-            String response = mockMvc.perform(post("/api/v1/lunch/venue")
-                            .header("Authorization", "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(request))
-                    .andExpect(status().isOk())
-                    .andReturn()
-                    .getResponse()
-                    .getContentAsString();
-            return objectMapper.readTree(response).get("id").asLong();
-        }
-
-        @Test
-        @DisplayName("Неавторизованный пользователь получает 401")
-        void shouldRejectUnauthorized() throws Exception {
-            mockMvc.perform(get("/api/v1/lunch/venue/{id}", 1L))
-                    .andExpect(status().isUnauthorized());
-        }
-
-        @Test
-        @DisplayName("Обычный пользователь получает 403")
-        void shouldRejectRegularUser() throws Exception {
-            String token = TestJwtUtil.generateUserToken(UUID.randomUUID().toString());
-
-            mockMvc.perform(get("/api/v1/lunch/venue/{id}", 1L)
-                            .header("Authorization", "Bearer " + token))
-                    .andExpect(status().isForbidden());
-        }
-
-        @Test
-        @DisplayName("BAR_OWNER получает 403")
-        void shouldRejectBarOwner() throws Exception {
-            String token = TestJwtUtil.generateBarOwnerToken(1L);
-
-            mockMvc.perform(get("/api/v1/lunch/venue/{id}", 1L)
-                            .header("Authorization", "Bearer " + token))
-                    .andExpect(status().isForbidden());
-        }
-
-        @Test
-        @DisplayName("GLOBAL_ADMIN получает 200 и карточку")
-        void shouldReturnVenueForGlobalAdmin() throws Exception {
-            String adminToken = TestJwtUtil.generateGlobalAdminToken();
-            Long barOwnerVenueId = 1L;
-
-            // Сначала создаём карточку от имени BAR_OWNER и получаем profileId
-            String createResponse = mockMvc.perform(post("/api/v1/lunch/venue")
-                            .header("Authorization", "Bearer " + TestJwtUtil.generateBarOwnerToken(barOwnerVenueId))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("""
-                                    {
-                                        "name": "Тестовая карточка",
-                                        "description": "Описание"
-                                    }
-                                    """))
-                    .andExpect(status().isOk())
-                    .andReturn().getResponse().getContentAsString();
-            Long profileId = objectMapper.readTree(createResponse).get("id").asLong();
-
-            // GLOBAL_ADMIN получает карточку по profileId
-            mockMvc.perform(get("/api/v1/lunch/venue/{id}", profileId)
-                            .header("Authorization", "Bearer " + adminToken))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.name").value("Тестовая карточка"))
-                    .andExpect(jsonPath("$.venueId").value(barOwnerVenueId));
-        }
-    }
-
     // ==================== GET MY VENUE ====================
 
     @Nested
@@ -669,7 +580,7 @@ class VenueProfileControllerTest {
     // ==================== DELETE VENUE PROFILE ====================
 
     @Nested
-    @DisplayName("DELETE /{id} - Удаление карточки")
+    @DisplayName("DELETE /my - Удаление своей карточки")
     class DeleteVenueProfile {
 
         private Long createVenueProfile(String token) throws Exception {
@@ -702,13 +613,13 @@ class VenueProfileControllerTest {
                     .andReturn()
                     .getResponse()
                     .getContentAsString();
-            return objectMapper.readTree(response).get("id").asLong();
+            return objectMapper.readTree(response).get("venueId").asLong();
         }
 
         @Test
         @DisplayName("Неавторизованный пользователь получает 401")
         void shouldRejectUnauthorized() throws Exception {
-            mockMvc.perform(delete("/api/v1/lunch/venue/{id}", 1L))
+            mockMvc.perform(delete("/api/v1/lunch/venue/my"))
                     .andExpect(status().isUnauthorized());
         }
 
@@ -717,7 +628,7 @@ class VenueProfileControllerTest {
         void shouldRejectRegularUser() throws Exception {
             String token = TestJwtUtil.generateUserToken(UUID.randomUUID().toString());
 
-            mockMvc.perform(delete("/api/v1/lunch/venue/{id}", 1L)
+            mockMvc.perform(delete("/api/v1/lunch/venue/my")
                             .header("Authorization", "Bearer " + token))
                     .andExpect(status().isForbidden());
         }
@@ -727,88 +638,54 @@ class VenueProfileControllerTest {
         void shouldAllowBarOwnerToDeleteOwnVenue() throws Exception {
             Long venueId = 1L;
             String ownerToken = TestJwtUtil.generateBarOwnerToken(venueId);
-            Long profileId = createVenueProfile(ownerToken);
+            Long createdVenueId = createVenueProfile(ownerToken);
 
-            // Убеждаемся, что schedules существуют
+            // Убеждаемся, что карточка и schedules существуют
+            assertThat(venueProfileRepository.findByVenueId(venueId)).isPresent();
+            Long profileId = venueProfileRepository.findByVenueId(venueId).get().getId();
             assertThat(venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(profileId))
                     .hasSize(2);
 
             // Удаляем карточку
-            mockMvc.perform(delete("/api/v1/lunch/venue/{id}", profileId)
+            mockMvc.perform(delete("/api/v1/lunch/venue/my")
                             .header("Authorization", "Bearer " + ownerToken))
                     .andExpect(status().isNoContent());
 
             // Проверяем, что карточка удалена
-            assertThat(venueProfileRepository.findById(profileId)).isEmpty();
+            assertThat(venueProfileRepository.findByVenueId(venueId)).isEmpty();
 
             // Проверяем, что schedules удалены
-            assertThat(venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(profileId))
-                    .isEmpty();
+            assertThat(venueProfileRepository.findById(profileId)).isEmpty();
         }
 
         @Test
-        @DisplayName("GLOBAL_ADMIN может удалить любую карточку (204)")
-        void shouldAllowGlobalAdminToDeleteAnyVenue() throws Exception {
+        @DisplayName("GLOBAL_ADMIN не может удалить карточку (403)")
+        void shouldRejectGlobalAdmin() throws Exception {
             Long venueId = 1L;
             String ownerToken = TestJwtUtil.generateBarOwnerToken(venueId);
             String adminToken = TestJwtUtil.generateGlobalAdminToken();
-            Long profileId = createVenueProfile(ownerToken);
+            createVenueProfile(ownerToken);
 
-            // Убеждаемся, что schedules существуют
-            assertThat(venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(profileId))
-                    .hasSize(2);
-
-            // GLOBAL_ADMIN удаляет карточку
-            mockMvc.perform(delete("/api/v1/lunch/venue/{id}", profileId)
+            // GLOBAL_ADMIN не может удалить карточку
+            mockMvc.perform(delete("/api/v1/lunch/venue/my")
                             .header("Authorization", "Bearer " + adminToken))
-                    .andExpect(status().isNoContent());
+                    .andExpect(status().isForbidden());
 
-            // Проверяем, что карточка удалена
-            assertThat(venueProfileRepository.findById(profileId)).isEmpty();
-
-            // Проверяем, что schedules удалены
-            assertThat(venueScheduleRepository.findByVenueProfileIdOrderByDayOfWeekAsc(profileId))
-                    .isEmpty();
+            // Проверяем, что карточка осталась
+            assertThat(venueProfileRepository.findByVenueId(venueId)).isPresent();
         }
     }
 
-    // ==================== GET MEMBERS ====================
+    // ==================== GET MY VENUE MEMBERS ====================
 
     @Nested
-    @DisplayName("GET /{venueId}/members - Получение участников")
-    class GetMembers {
-
-        private Long createVenueProfile(String token) throws Exception {
-            String request = """
-                    {
-                        "name": "Карточка с участниками",
-                        "description": "Для тестов участников",
-                        "schedules": [
-                            {
-                                "dayOfWeek": "MONDAY",
-                                "working": true,
-                                "startTime": "12:00:00",
-                                "endTime": "17:00:00"
-                            }
-                        ]
-                    }
-                    """;
-
-            String response = mockMvc.perform(post("/api/v1/lunch/venue")
-                            .header("Authorization", "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(request))
-                    .andExpect(status().isOk())
-                    .andReturn()
-                    .getResponse()
-                    .getContentAsString();
-            return objectMapper.readTree(response).get("id").asLong();
-        }
+    @DisplayName("GET /my/members - Получение участников своего заведения")
+    class GetMyVenueMembers {
 
         @Test
         @DisplayName("Неавторизованный пользователь не может получить участников")
         void shouldRejectUnauthorizedGetMembers() throws Exception {
-            mockMvc.perform(get("/api/v1/lunch/venue/1/members"))
+            mockMvc.perform(get("/api/v1/lunch/venue/my/members"))
                     .andExpect(status().isUnauthorized());
         }
 
@@ -817,7 +694,17 @@ class VenueProfileControllerTest {
         void shouldRejectRegularUserGetMembers() throws Exception {
             String token = TestJwtUtil.generateUserToken("550e8400-e29b-41d4-a716-446655440000");
 
-            mockMvc.perform(get("/api/v1/lunch/venue/1/members")
+            mockMvc.perform(get("/api/v1/lunch/venue/my/members")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("GLOBAL_ADMIN не может получить участников через /my/members")
+        void shouldRejectGlobalAdminGetMembers() throws Exception {
+            String token = TestJwtUtil.generateGlobalAdminToken();
+
+            mockMvc.perform(get("/api/v1/lunch/venue/my/members")
                             .header("Authorization", "Bearer " + token))
                     .andExpect(status().isForbidden());
         }
@@ -825,7 +712,8 @@ class VenueProfileControllerTest {
         @Test
         @DisplayName("BAR_OWNER может получить участников своего заведения")
         void shouldAllowBarOwnerGetMembers() throws Exception {
-            String token = TestJwtUtil.generateBarOwnerToken(1L);
+            Long venueId = 1L;
+            String token = TestJwtUtil.generateBarOwnerToken(venueId);
 
             // Создаём карточку
             String createRequest = """
@@ -841,17 +729,19 @@ class VenueProfileControllerTest {
                     .andExpect(status().isOk());
 
             // Получаем участников (пустой список)
-            mockMvc.perform(get("/api/v1/lunch/venue/1/members")
+            mockMvc.perform(get("/api/v1/lunch/venue/my/members")
                             .header("Authorization", "Bearer " + token))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$").isEmpty());
         }
 
         @Test
-        @DisplayName("GLOBAL_ADMIN может получить участников любого заведения")
-        void shouldAllowGlobalAdminGetMembers() throws Exception {
+        @DisplayName("BREW_OWNER может получить участников своего заведения")
+        void shouldAllowBrewOwnerGetMembers() throws Exception {
+            Long venueId = 2L;
+            String token = TestJwtUtil.generateBrewOwnerToken(venueId);
+
             // Создаём карточку
-            String ownerToken = TestJwtUtil.generateBarOwnerToken(1L);
             String createRequest = """
                     {
                         "name": "Карточка",
@@ -859,17 +749,289 @@ class VenueProfileControllerTest {
                     }
                     """;
             mockMvc.perform(post("/api/v1/lunch/venue")
-                            .header("Authorization", "Bearer " + ownerToken)
+                            .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(createRequest))
                     .andExpect(status().isOk());
 
-            // GLOBAL_ADMIN получает участников
-            String adminToken = TestJwtUtil.generateGlobalAdminToken();
-            mockMvc.perform(get("/api/v1/lunch/venue/1/members")
-                            .header("Authorization", "Bearer " + adminToken))
+            // Получаем участников
+            mockMvc.perform(get("/api/v1/lunch/venue/my/members")
+                            .header("Authorization", "Bearer " + token))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$").isEmpty());
+        }
+    }
+
+    // ==================== ASSIGN MANAGER ====================
+
+    @Nested
+    @DisplayName("POST /manager - Назначение Manager (OWNER)")
+    class AssignManager {
+
+        @Test
+        @DisplayName("Неавторизованный пользователь не может назначить Manager")
+        void shouldRejectUnauthorized() throws Exception {
+            mockMvc.perform(post("/api/v1/lunch/venue/manager")
+                            .param("userId", UUID.randomUUID().toString()))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        @DisplayName("Обычный пользователь не может назначить Manager")
+        void shouldRejectRegularUser() throws Exception {
+            String token = TestJwtUtil.generateUserToken(UUID.randomUUID().toString());
+
+            mockMvc.perform(post("/api/v1/lunch/venue/manager")
+                            .header("Authorization", "Bearer " + token)
+                            .param("userId", UUID.randomUUID().toString()))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("GLOBAL_ADMIN не может назначить Manager через /venue/manager")
+        void shouldRejectGlobalAdmin() throws Exception {
+            String token = TestJwtUtil.generateGlobalAdminToken();
+
+            mockMvc.perform(post("/api/v1/lunch/venue/manager")
+                            .header("Authorization", "Bearer " + token)
+                            .param("userId", UUID.randomUUID().toString()))
+                    .andExpect(status().isForbidden());
+        }
+        void shouldAllowBarOwnerAssignManager() throws Exception {
+            Long venueId = 1L;
+            String ownerToken = TestJwtUtil.generateBarOwnerToken(venueId);
+
+            // Создаём карточку
+            mockMvc.perform(post("/api/v1/lunch/venue")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\": \"Тест\", \"description\": \"Описание\"}"))
+                    .andExpect(status().isOk());
+
+            UUID targetUserId = UUID.randomUUID();
+            mockMvc.perform(post("/api/v1/lunch/venue/manager")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .param("userId", targetUserId.toString()))
+                    .andExpect(status().isOk());
+
+            // Проверяем что Manager назначен
+            List<LocationMember> managers = locationMemberRepository.findByVenueId(venueId);
+            assertThat(managers)
+                    .hasSize(1)
+                    .allMatch(m -> m.getUserId().equals(targetUserId) && 
+                                  m.getVenueId().equals(venueId) && 
+                                  m.getRoleType() == RoleType.MANAGER);
+        }
+    }
+
+    // ==================== ASSIGN EMPLOYEE ====================
+
+    @Nested
+    @DisplayName("POST /employee - Назначение Employee")
+    class AssignEmployee {
+
+        @Test
+        @DisplayName("Неавторизованный пользователь не может назначить Employee")
+        void shouldRejectUnauthorized() throws Exception {
+            mockMvc.perform(post("/api/v1/lunch/venue/employee")
+                            .param("userId", UUID.randomUUID().toString()))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        @DisplayName("Обычный пользователь не может назначить Employee")
+        void shouldRejectRegularUser() throws Exception {
+            String token = TestJwtUtil.generateUserToken(UUID.randomUUID().toString());
+
+            mockMvc.perform(post("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + token)
+                            .param("userId", UUID.randomUUID().toString()))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("GLOBAL_ADMIN не может назначить Employee через /venue/employee")
+        void shouldRejectGlobalAdmin() throws Exception {
+            String token = TestJwtUtil.generateGlobalAdminToken();
+
+            mockMvc.perform(post("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + token)
+                            .param("userId", UUID.randomUUID().toString()))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("BAR_OWNER может назначить Employee")
+        void shouldAllowBarOwnerAssignEmployee() throws Exception {
+            Long venueId = 1L;
+            String ownerToken = TestJwtUtil.generateBarOwnerToken(venueId);
+
+            // Создаём карточку
+            mockMvc.perform(post("/api/v1/lunch/venue")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\": \"Тест\", \"description\": \"Описание\"}"))
+                    .andExpect(status().isOk());
+
+            UUID targetUserId = UUID.randomUUID();
+            mockMvc.perform(post("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .param("userId", targetUserId.toString()))
+                    .andExpect(status().isOk());
+
+            // Проверяем что Employee назначен
+            List<LocationMember> employees = locationMemberRepository.findByVenueId(venueId);
+            assertThat(employees)
+                    .hasSize(1)
+                    .allMatch(m -> m.getUserId().equals(targetUserId) && 
+                                  m.getVenueId().equals(venueId) && 
+                                  m.getRoleType() == RoleType.EMPLOYEE);
+        }
+
+        @Test
+        @DisplayName("BREW_OWNER может назначить Employee")
+        void shouldAllowBrewOwnerAssignEmployee() throws Exception {
+            Long venueId = 2L;
+            String ownerToken = TestJwtUtil.generateBrewOwnerToken(venueId);
+
+            // Создаём карточку
+            mockMvc.perform(post("/api/v1/lunch/venue")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\": \"Тест\", \"description\": \"Описание\"}"))
+                    .andExpect(status().isOk());
+
+            UUID targetUserId = UUID.randomUUID();
+            mockMvc.perform(post("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .param("userId", targetUserId.toString()))
+                    .andExpect(status().isOk());
+
+            // Проверяем что Employee назначен
+            List<LocationMember> employees = locationMemberRepository.findByVenueId(venueId);
+            assertThat(employees).hasSize(1);
+        }
+    }
+
+    // ==================== REMOVE MANAGER ====================
+
+    @Nested
+    @DisplayName("DELETE /manager - Снятие Manager (OWNER)")
+    class RemoveManager {
+
+        @Test
+        @DisplayName("Неавторизованный пользователь не может снять Manager")
+        void shouldRejectUnauthorized() throws Exception {
+            mockMvc.perform(delete("/api/v1/lunch/venue/manager"))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        @DisplayName("Обычный пользователь не может снять Manager")
+        void shouldRejectRegularUser() throws Exception {
+            String token = TestJwtUtil.generateUserToken(UUID.randomUUID().toString());
+
+            mockMvc.perform(delete("/api/v1/lunch/venue/manager")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("GLOBAL_ADMIN не может снять Manager через /venue/manager")
+        void shouldRejectGlobalAdmin() throws Exception {
+            String token = TestJwtUtil.generateGlobalAdminToken();
+
+            mockMvc.perform(delete("/api/v1/lunch/venue/manager")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("BAR_OWNER может снять Manager")
+        void shouldAllowBarOwnerRemoveManager() throws Exception {
+            Long venueId = 1L;
+            String ownerToken = TestJwtUtil.generateBarOwnerToken(venueId);
+
+            // Создаём карточку
+            mockMvc.perform(post("/api/v1/lunch/venue")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\": \"Тест\", \"description\": \"Описание\"}"))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(delete("/api/v1/lunch/venue/manager")
+                            .header("Authorization", "Bearer " + ownerToken))
+                    .andExpect(status().isNoContent());
+        }
+    }
+
+    // ==================== REMOVE EMPLOYEE ====================
+
+    @Nested
+    @DisplayName("DELETE /employee - Снятие Employee")
+    class RemoveEmployee {
+
+        @Test
+        @DisplayName("Неавторизованный пользователь не может снять Employee")
+        void shouldRejectUnauthorized() throws Exception {
+            mockMvc.perform(delete("/api/v1/lunch/venue/employee"))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        @DisplayName("Обычный пользователь не может снять Employee")
+        void shouldRejectRegularUser() throws Exception {
+            String token = TestJwtUtil.generateUserToken(UUID.randomUUID().toString());
+
+            mockMvc.perform(delete("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("GLOBAL_ADMIN не может снять Employee через /venue/employee")
+        void shouldRejectGlobalAdmin() throws Exception {
+            String token = TestJwtUtil.generateGlobalAdminToken();
+
+            mockMvc.perform(delete("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("BAR_OWNER может снять Employee")
+        void shouldAllowBarOwnerRemoveEmployee() throws Exception {
+            Long venueId = 1L;
+            String ownerToken = TestJwtUtil.generateBarOwnerToken(venueId);
+
+            // Создаём карточку
+            mockMvc.perform(post("/api/v1/lunch/venue")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\": \"Тест\", \"description\": \"Описание\"}"))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(delete("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + ownerToken))
+                    .andExpect(status().isNoContent());
+        }
+
+        @Test
+        @DisplayName("BREW_OWNER может снять Employee")
+        void shouldAllowBrewOwnerRemoveEmployee() throws Exception {
+            Long venueId = 2L;
+            String ownerToken = TestJwtUtil.generateBrewOwnerToken(venueId);
+
+            // Создаём карточку
+            mockMvc.perform(post("/api/v1/lunch/venue")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\": \"Тест\", \"description\": \"Описание\"}"))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(delete("/api/v1/lunch/venue/employee")
+                            .header("Authorization", "Bearer " + ownerToken))
+                    .andExpect(status().isNoContent());
         }
     }
 

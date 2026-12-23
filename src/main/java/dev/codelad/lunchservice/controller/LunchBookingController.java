@@ -1,7 +1,7 @@
 package dev.codelad.lunchservice.controller;
 
 import dev.codelad.lunchservice.config.swagger.ApiTags;
-import dev.codelad.lunchservice.security.PermissionService;
+import dev.codelad.lunchservice.security.SecurityContextHelper;
 import dev.codelad.lunchservice.security.limiter.InMemoryRateLimiter;
 import dev.codelad.lunchservice.dto.request.CancelByCodeRequest;
 import dev.codelad.lunchservice.dto.request.CancelByPhoneRequest;
@@ -40,7 +40,7 @@ public class LunchBookingController {
 
     private final LunchBookingService lunchBookingService;
     private final InMemoryRateLimiter rateLimiter;
-    private final PermissionService permissionService;
+    private final SecurityContextHelper securityContextHelper;
 
     @PostMapping("/booking")
     @Operation(
@@ -58,7 +58,7 @@ public class LunchBookingController {
     public ResponseEntity<LunchBookingResponse> createLunchBooking(
             @Parameter(description = "Данные для бронирования: локация, время, список блюд", required = true)
             @Valid @RequestBody CreateLunchBookingRequest request) {
-        permissionService.checkAuthenticated();
+        securityContextHelper.checkAuthenticated();
         LunchBooking booking = lunchBookingService.createLunchBooking(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(LunchBookingResponse.from(booking));
     }
@@ -74,7 +74,7 @@ public class LunchBookingController {
     )
     @ApiResponse(responseCode = "200", description = "Список бронирований получен")
     public ResponseEntity<List<LunchBookingResponse>> getMyBookings() {
-        permissionService.checkAuthenticated();
+        securityContextHelper.checkAuthenticated();
         List<LunchBooking> bookings = lunchBookingService.getUserBookings();
         List<LunchBookingResponse> responses = bookings.stream()
                 .map(LunchBookingResponse::from)
@@ -96,7 +96,7 @@ public class LunchBookingController {
     public ResponseEntity<LunchBookingResponse> getBooking(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable("id") java.util.UUID id) {
-        permissionService.checkAuthenticated();
+        securityContextHelper.checkAuthenticated();
         LunchBooking booking = lunchBookingService.getBookingById(id);
         return ResponseEntity.ok(LunchBookingResponse.from(booking));
     }
@@ -177,7 +177,7 @@ public class LunchBookingController {
     public ResponseEntity<LunchBookingResponse> approveBooking(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable("id") java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         LunchBooking approved = lunchBookingService.approveBooking(id);
         return ResponseEntity.ok(LunchBookingResponse.from(approved));
     }
@@ -197,7 +197,7 @@ public class LunchBookingController {
     public ResponseEntity<LunchBookingResponse> completeBooking(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable("id") java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         LunchBooking completed = lunchBookingService.completeBooking(id);
         return ResponseEntity.ok(LunchBookingResponse.from(completed));
     }
@@ -217,7 +217,7 @@ public class LunchBookingController {
     public ResponseEntity<LunchBookingResponse> cancelByAdmin(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable("id") java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         LunchBooking cancelled = lunchBookingService.cancelByAdmin(id);
         return ResponseEntity.ok(LunchBookingResponse.from(cancelled));
     }
@@ -238,7 +238,7 @@ public class LunchBookingController {
     public ResponseEntity<LunchBookingResponse> markNoShow(
             @Parameter(description = "ID бронирования", required = true)
             @PathVariable("id") java.util.UUID id) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         LunchBooking marked = lunchBookingService.markNoShow(id);
         return ResponseEntity.ok(LunchBookingResponse.from(marked));
     }
@@ -260,7 +260,7 @@ public class LunchBookingController {
     public ResponseEntity<NoShowStatsResponse> getNoShowStats(
             @Parameter(description = "ID пользователя", required = true)
             @PathVariable("userId") java.util.UUID userId) {
-        permissionService.checkGlobalAdminOrOwnerAccess();
+        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         NoShowStatsResponse stats = lunchBookingService.getNoShowStats(userId);
         return ResponseEntity.ok(stats);
     }
