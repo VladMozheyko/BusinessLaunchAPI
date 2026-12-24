@@ -67,7 +67,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequestMapping("/api/test-auth")
 @RequiredArgsConstructor
 @Tag(name = ApiTags.AUTH, description = ApiTags.AUTH_DESC)
-@ConditionalOnProperty(name = "spring.profiles.active", havingValue = "local", matchIfMissing = true)
+@ConditionalOnProperty(name = "spring.profiles.active", havingValue = "dev", matchIfMissing = true)
 public class TestAuthController {
 
     private final SecurityProperties securityProperties;
