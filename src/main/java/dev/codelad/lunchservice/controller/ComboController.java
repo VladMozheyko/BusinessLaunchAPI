@@ -3,7 +3,6 @@ package dev.codelad.lunchservice.controller;
 import dev.codelad.lunchservice.config.swagger.ApiTags;
 import dev.codelad.lunchservice.dto.request.CreateComboRequest;
 import dev.codelad.lunchservice.dto.request.UpdateComboRequest;
-import dev.codelad.lunchservice.dto.request.UpdateComboStatusRequest;
 import dev.codelad.lunchservice.dto.response.ComboFullResponse;
 import dev.codelad.lunchservice.dto.response.ComboResponse;
 import dev.codelad.lunchservice.entity.Combo;
@@ -89,6 +88,8 @@ public class ComboController {
             @Parameter(description = "Данные для создания комбо", required = true)
             @Valid @RequestBody CreateComboRequest request) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
+        // Валидация: минимум 2 категории
+        request.validateCategories();
         Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
         VenueProfile venueProfile = venueProfileService.getOrCreateVenueProfile(venueId);
         Combo combo = comboService.createCombo(request, venueProfile);
@@ -116,22 +117,22 @@ public class ComboController {
 
     @PatchMapping("/combo/{id}/status")
     @Operation(
-            summary = "Изменение активности комбо",
+            summary = "Переключить активность комбо",
             description = """
-                    Включает или выключает комбо-набор.
+                    Переключает комбо между активным и неактивным состояниями.
                     Доступно для GL, BAR/BREW OWNER и LM.
+                    Комбо должно принадлежать заведению пользователя.
                 """,
             tags = {ApiTags.COMBOS, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
     @ApiResponse(responseCode = "200", description = "Статус комбо обновлён")
     @ApiResponse(responseCode = "404", description = "Комбо не найдено")
-    public ResponseEntity<ComboResponse> updateComboStatus(
+    public ResponseEntity<ComboResponse> toggleComboStatus(
             @Parameter(description = "ID комбо", required = true)
-            @PathVariable Long id,
-            @Parameter(description = "Новое значение isActive", required = true)
-            @Valid @RequestBody UpdateComboStatusRequest request) {
+            @PathVariable Long id) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        Combo combo = comboService.updateComboStatus(id, request);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        Combo combo = comboService.toggleComboStatus(id, venueId);
         return ResponseEntity.ok(ComboResponse.from(combo));
     }
 
@@ -141,6 +142,7 @@ public class ComboController {
             description = """
                     Обновляет название, цену и/или дневной лимит комбо.
                     Доступно для GL, BAR/BREW OWNER и LM.
+                    Комбо должно принадлежать заведению пользователя.
                 """,
             tags = {ApiTags.COMBOS, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
@@ -152,7 +154,8 @@ public class ComboController {
             @Parameter(description = "Новые значения name, price, dailyLimit", required = true)
             @Valid @RequestBody UpdateComboRequest request) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        Combo combo = comboService.updateCombo(id, request);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        Combo combo = comboService.updateCombo(id, request, venueId);
         return ResponseEntity.ok(ComboResponse.from(combo));
     }
 

@@ -1,10 +1,10 @@
 package dev.codelad.lunchservice.service;
 
 import dev.codelad.lunchservice.dto.request.CreateDishRequest;
-import dev.codelad.lunchservice.dto.request.UpdateAvailabilityRequest;
 import dev.codelad.lunchservice.dto.request.UpdateDishRequest;
 import dev.codelad.lunchservice.dto.request.UpdateFreeAddonRequest;
 import dev.codelad.lunchservice.dto.response.DishResponse;
+import dev.codelad.lunchservice.entity.Category;
 import dev.codelad.lunchservice.entity.Dish;
 import dev.codelad.lunchservice.entity.VenueProfile;
 import dev.codelad.lunchservice.enums.DishType;
@@ -34,16 +34,31 @@ public class DishService {
     private final LunchBookingRepository lunchBookingRepository;
     private final VenueProfileRepository venueProfileRepository;
 
+    /**
+     * Создать блюдо в категории. Проверяет, что категория принадлежит заведению пользователя.
+     */
     @Transactional
-    public Dish createDish(CreateDishRequest request) {
+    public Dish createDish(CreateDishRequest request, Long venueId) {
         // Проверка существования категории
-        if (!categoryRepository.existsById(request.getCategoryId())) {
-            throw new ResourceNotFoundException(
-                    "Категория с ID " + request.getCategoryId() + " не найдена");
+        Category category = categoryRepository.findById(request.getCategoryId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Категория с ID " + request.getCategoryId() + " не найдена"));
+
+        // Проверяем, что категория принадлежит заведению пользователя
+        if (!category.getVenueProfile().getVenueId().equals(venueId)) {
+            throw new ValidationException("Категория не принадлежит вашему заведению");
+        }
+
+        // Проверяем уникальность названия блюда в категории
+        boolean exists = dishRepository.existsByNameAndCategoryId(
+                request.getName(), category.getId());
+        if (exists) {
+            throw new ValidationException(
+                    "Блюдо с названием '" + request.getName() + "' уже существует в этой категории");
         }
 
         Dish dish = Dish.builder()
-                .category(categoryRepository.findById(request.getCategoryId()).orElseThrow())
+                .category(category)
                 .name(request.getName())
                 .weight(request.getWeight())
                 .weightUnit(request.getWeightUnit())
@@ -75,6 +90,13 @@ public class DishService {
     }
 
     /**
+     * Получить venueId блюда через категорию.
+     */
+    private Long getDishVenueId(Dish dish) {
+        return dish.getCategory().getVenueProfile().getVenueId();
+    }
+
+    /**
      * Получить все активные блюда для заведения (через категории).
      */
     @Transactional(readOnly = true)
@@ -90,10 +112,16 @@ public class DishService {
     }
 
     @Transactional
-    public Dish updateDish(UUID dishId, UpdateDishRequest request) {
+    public Dish updateDish(UUID dishId, UpdateDishRequest request, Long expectedVenueId) {
         Dish dish = dishRepository.findById(dishId)
                 .orElseThrow(() -> new DishNotFoundException(
                         noIdMessage(dishId)));
+
+        // Проверка что блюдо принадлежит заведению пользователя
+        Long dishVenueId = getDishVenueId(dish);
+        if (!dishVenueId.equals(expectedVenueId)) {
+            throw new ValidationException("Блюдо не принадлежит вашему заведению");
+        }
 
         boolean hasActiveOrders = lunchBookingRepository.existsByDishIdAndActiveOrders(dishId);
 
@@ -131,17 +159,26 @@ public class DishService {
         return dishRepository.save(dish);
     }
 
+    /**
+     * Переключить доступность блюда (toggle).
+     */
     @Transactional
-    public Dish updateAvailability(UUID dishId, UpdateAvailabilityRequest request) {
+    public Dish toggleAvailability(UUID dishId, Long expectedVenueId) {
         Dish dish = dishRepository.findById(dishId)
                 .orElseThrow(() -> new DishNotFoundException(
                         noIdMessage(dishId)));
 
-        boolean previousValue = dish.isAvailable();
-        dish.setAvailable(request.getIsAvailable() != null && request.getIsAvailable());
+        // Проверка что блюдо принадлежит заведению пользователя
+        Long dishVenueId = getDishVenueId(dish);
+        if (!dishVenueId.equals(expectedVenueId)) {
+            throw new ValidationException("Блюдо не принадлежит вашему заведению");
+        }
 
-        log.info("[DISH_UPDATE_AVAILABILITY] Блюдо {} изменено: isAvailable {} -> {}",
-                dishId, previousValue, request.getIsAvailable() != null && request.getIsAvailable());
+        boolean previousValue = dish.isAvailable();
+        dish.setAvailable(!previousValue);
+
+        log.info("[DISH_TOGGLE_AVAILABILITY] Блюдо {} переключено: {} -> {}",
+                dishId, previousValue, !previousValue);
 
         return dishRepository.save(dish);
     }
@@ -162,13 +199,43 @@ public class DishService {
     }
 
     /**
-     * Скрыть блюдо (мягкое удаление).
+     * Переключить free addon (toggle).
      */
     @Transactional
-    public void hideDish(UUID dishId) {
+    public Dish toggleFreeAddon(UUID dishId, Long expectedVenueId) {
         Dish dish = dishRepository.findById(dishId)
                 .orElseThrow(() -> new DishNotFoundException(
                         noIdMessage(dishId)));
+
+        // Проверка что блюдо принадлежит заведению пользователя
+        Long dishVenueId = getDishVenueId(dish);
+        if (!dishVenueId.equals(expectedVenueId)) {
+            throw new ValidationException("Блюдо не принадлежит вашему заведению");
+        }
+
+        boolean previousValue = dish.isFreeAddon();
+        dish.setFreeAddon(!previousValue);
+
+        log.info("[DISH_TOGGLE_FREE_ADDON] Блюдо {} переключено: {} -> {}",
+                dishId, previousValue, !previousValue);
+
+        return dishRepository.save(dish);
+    }
+
+    /**
+     * Скрыть блюдо (мягкое удаление).
+     */
+    @Transactional
+    public void hideDish(UUID dishId, Long expectedVenueId) {
+        Dish dish = dishRepository.findById(dishId)
+                .orElseThrow(() -> new DishNotFoundException(
+                        noIdMessage(dishId)));
+
+        // Проверка что блюдо принадлежит заведению пользователя
+        Long dishVenueId = getDishVenueId(dish);
+        if (!dishVenueId.equals(expectedVenueId)) {
+            throw new ValidationException("Блюдо не принадлежит вашему заведению");
+        }
 
         dish.setActive(false);
         dishRepository.save(dish);
@@ -179,10 +246,16 @@ public class DishService {
      * Физическое удаление блюда (только GLOBAL_ADMIN).
      */
     @Transactional
-    public void hardDeleteDish(UUID dishId) {
+    public void hardDeleteDish(UUID dishId, Long expectedVenueId) {
         Dish dish = dishRepository.findById(dishId)
                 .orElseThrow(() -> new DishNotFoundException(
                         noIdMessage(dishId)));
+
+        // Проверка что блюдо принадлежит заведению пользователя
+        Long dishVenueId = getDishVenueId(dish);
+        if (!dishVenueId.equals(expectedVenueId)) {
+            throw new ValidationException("Блюдо не принадлежит вашему заведению");
+        }
 
         if (!dish.getActive()) {
             throw new ValidationException(
@@ -199,8 +272,8 @@ public class DishService {
     }
 
     @Transactional
-    public void deleteDish(UUID dishId) {
-        hideDish(dishId);
+    public void deleteDish(UUID dishId, Long expectedVenueId) {
+        hideDish(dishId, expectedVenueId);
     }
 
     private static String noIdMessage(UUID dishId) {

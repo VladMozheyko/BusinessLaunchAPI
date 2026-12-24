@@ -14,6 +14,11 @@ import java.util.UUID;
 public interface DishRepository extends JpaRepository<Dish, UUID> {
 
     /**
+     * Проверить, существует ли блюдо с указанным названием в категории.
+     */
+    boolean existsByNameAndCategoryId(String name, Long categoryId);
+
+    /**
      * Найти все активные блюда для заведения (через категории).
      */
     @Query("SELECT d FROM Dish d WHERE d.category.venueProfile = :venueProfile AND d.active = true")

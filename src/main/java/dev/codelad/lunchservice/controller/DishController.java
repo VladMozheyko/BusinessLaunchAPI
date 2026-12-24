@@ -2,12 +2,11 @@ package dev.codelad.lunchservice.controller;
 
 import dev.codelad.lunchservice.config.swagger.ApiTags;
 import dev.codelad.lunchservice.dto.request.CreateDishRequest;
-import dev.codelad.lunchservice.dto.request.UpdateAvailabilityRequest;
 import dev.codelad.lunchservice.dto.request.UpdateDishRequest;
-import dev.codelad.lunchservice.dto.request.UpdateFreeAddonRequest;
 import dev.codelad.lunchservice.dto.response.DishResponse;
 import dev.codelad.lunchservice.entity.Dish;
 import dev.codelad.lunchservice.security.SecurityContextHelper;
+import dev.codelad.lunchservice.service.AuthorizationService;
 import dev.codelad.lunchservice.service.DishService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -42,11 +41,14 @@ public class DishController {
 
     private final DishService dishService;
     private final SecurityContextHelper securityContextHelper;
+    private final AuthorizationService authorizationService;
 
     @PostMapping("/dish")
     @Operation(
             summary = "Создание блюда",
-            description = "Создаёт новое блюдо в указанной категории. Проверяет существование категории.",
+            description = "Создаёт новое блюдо в указанной категории. " +
+                    "Категория должна принадлежать заведению текущего пользователя. " +
+                    "Название блюда должно быть уникальным для категории.",
             tags = {ApiTags.DISHES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
     @ApiResponse(responseCode = "201", description = "Блюдо успешно создано")
@@ -56,35 +58,54 @@ public class DishController {
             @Parameter(description = "Данные для создания блюда", required = true)
             @Valid @RequestBody CreateDishRequest request) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        Dish dish = dishService.createDish(request);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        Dish dish = dishService.createDish(request, venueId);
         return ResponseEntity.status(HttpStatus.CREATED).body(DishResponse.from(dish));
     }
 
     @GetMapping("/dish")
     @Operation(
             summary = "Получить все блюда категории",
-            description = "Возвращает все блюда для указанной категории. Доступно для GL, BAR/BREW OWNER и LM.",
-            tags = {ApiTags.DISHES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
+            description = "Возвращает все активные блюда для указанной категории. " +
+                    "Доступно без авторизации (публичный endpoint).",
+            tags = {ApiTags.DISHES}
     )
     @ApiResponse(responseCode = "200", description = "Список блюд")
     public List<DishResponse> findByCategoryId(
             @Parameter(description = "ID категории", required = true)
             @RequestParam Long categoryId) {
-        securityContextHelper.checkGlobalAdminOrOwnerAccess();
         return dishService.findByCategoryId(categoryId);
     }
 
     @GetMapping("/dish/my")
     @Operation(
             summary = "Получить все мои блюда для заведения",
-            description = "Возвращает все блюда для указанного заведения. Доступно для GL, BAR/BREW OWNER и LM.",
-            tags = {ApiTags.DISHES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
+            description = "Возвращает все блюда для заведения текущего пользователя. " +
+                    "Доступно для BAR/BREW OWNER, LOCATION_MANAGER и LOCATION_EMPLOYEE. " +
+                    "GLOBAL_ADMIN не имеет доступа к этому endpoint.",
+            tags = {ApiTags.DISHES, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER, ApiTags.EMPLOYEE}
     )
     @ApiResponse(responseCode = "200", description = "Список блюд")
-    public List<DishResponse> findMyDishesByVenueId(
-            @Parameter(description = "ID заведения", required = true)
-            @RequestParam Long venueId) {
-        securityContextHelper.checkGlobalAdminOrOwnerAccess();
+    public List<DishResponse> findMyDishesByVenueId() {
+        // GLOBAL_ADMIN не имеет доступа
+        securityContextHelper.checkAuthenticated();
+        if (securityContextHelper.isAdmin()) {
+            throw new dev.codelad.lunchservice.exception.ForbiddenAccessException(
+                    "Доступ запрещён для GLOBAL_ADMIN");
+        }
+
+        Long venueId = authorizationService.getCurrentUserVenueId();
+        if (venueId == null) {
+            throw new dev.codelad.lunchservice.exception.ForbiddenAccessException(
+                    "Не удалось определить заведение для текущего пользователя");
+        }
+
+        // Проверяем, что пользователь имеет доступ к заведению (owner/manager/employee)
+        if (!authorizationService.hasVenueAccess(venueId)) {
+            throw new dev.codelad.lunchservice.exception.ForbiddenAccessException(
+                    "У вас нет доступа к заведению ID=" + venueId);
+        }
+
         return dishService.findByVenueId(venueId);
     }
 
@@ -102,43 +123,44 @@ public class DishController {
             @Parameter(description = "Новые значения price/weight/weightUnit", required = true)
             @Valid @RequestBody UpdateDishRequest request) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        Dish dish = dishService.updateDish(id, request);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        Dish dish = dishService.updateDish(id, request, venueId);
         return ResponseEntity.ok(DishResponse.from(dish));
     }
 
     @PatchMapping("/dish/{id}/availability")
     @Operation(
-            summary = "Изменение доступности",
-            description = "Включает или выключает блюдо из меню. Доступно для GL, BAR/BREW OWNER и LM.",
+            summary = "Переключить доступность",
+            description = "Переключает блюдо между доступным и недоступным состояниями. " +
+                    "Доступно для GL, BAR/BREW OWNER и LM.",
             tags = {ApiTags.DISHES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
     @ApiResponse(responseCode = "200", description = "Доступность обновлена")
     @ApiResponse(responseCode = "404", description = "Блюдо не найдено")
-    public ResponseEntity<DishResponse> updateAvailability(
+    public ResponseEntity<DishResponse> toggleAvailability(
             @Parameter(description = "UUID блюда", required = true)
-            @PathVariable UUID id,
-            @Parameter(description = "Новое значение isAvailable", required = true)
-            @Valid @RequestBody UpdateAvailabilityRequest request) {
+            @PathVariable UUID id) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        Dish dish = dishService.updateAvailability(id, request);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        Dish dish = dishService.toggleAvailability(id, venueId);
         return ResponseEntity.ok(DishResponse.from(dish));
     }
 
     @PatchMapping("/dish/{id}/free-addon")
     @Operation(
-            summary = "Изменение isFreeAddon",
-            description = "Устанавливает или снимает флаг «бесплатное дополнение» (хлеб, компот и т.д.).",
+            summary = "Переключить isFreeAddon",
+            description = "Переключает флаг «бесплатное дополнение» (хлеб, компот и т.д.). " +
+                    "Доступно для GL, BAR/BREW OWNER и LM.",
             tags = {ApiTags.DISHES, ApiTags.GLOBAL_ADMIN, ApiTags.BAR_BREW_OWNER, ApiTags.LOCATION_MANAGER}
     )
     @ApiResponse(responseCode = "200", description = "Флаг обновлён")
     @ApiResponse(responseCode = "404", description = "Блюдо не найдено")
-    public ResponseEntity<DishResponse> updateFreeAddon(
+    public ResponseEntity<DishResponse> toggleFreeAddon(
             @Parameter(description = "UUID блюда", required = true)
-            @PathVariable UUID id,
-            @Parameter(description = "Новое значение isFreeAddon", required = true)
-            @Valid @RequestBody UpdateFreeAddonRequest request) {
+            @PathVariable UUID id) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        Dish dish = dishService.updateFreeAddon(id, request);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        Dish dish = dishService.toggleFreeAddon(id, venueId);
         return ResponseEntity.ok(DishResponse.from(dish));
     }
 
@@ -154,14 +176,16 @@ public class DishController {
             @Parameter(description = "UUID блюда", required = true)
             @PathVariable UUID id) {
         securityContextHelper.checkGlobalAdminOrOwnerAccess();
-        dishService.hideDish(id);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        dishService.hideDish(id, venueId);
         return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/dish/{id}/hard")
     @Operation(
             summary = "Физическое удаление блюда",
-            description = "Полное физическое удаление блюда. Только для GLOBAL_ADMIN. Нельзя удалить блюдо с активными заказами.",
+            description = "Полное физическое удаление блюда. Только для GLOBAL_ADMIN. " +
+                    "Нельзя удалить блюдо с активными заказами или скрытое блюдо.",
             tags = {ApiTags.DISHES, ApiTags.GLOBAL_ADMIN}
     )
     @ApiResponse(responseCode = "204", description = "Блюдо физически удалено")
@@ -171,7 +195,8 @@ public class DishController {
             @Parameter(description = "UUID блюда", required = true)
             @PathVariable UUID id) {
         securityContextHelper.checkGlobalAdminAccess();
-        dishService.hardDeleteDish(id);
+        Long venueId = securityContextHelper.getAuthenticatedUser().getVenueId();
+        dishService.hardDeleteDish(id, venueId);
         return ResponseEntity.noContent().build();
     }
 }

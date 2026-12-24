@@ -37,9 +37,10 @@ public class PublicEndpointsConfig {
             "/api/v1/auth/login",
             "/api/test-auth/**",
             
-            // Public lunch endpoints (categories - read-only, venue profiles - read-only by ID)
+            // Public lunch endpoints (categories - read-only, venue profiles - read-only by ID, dishes - read-only by category)
             "/api/v1/lunch/categories",
             "/api/v1/lunch/venue/{id}",
+            "/api/v1/lunch/dish",
             
             // Public combo booking endpoints (cancel by code, lookup by phone)
             "/api/v1/lunch/combo-booking/cancel-by-code",

@@ -10,6 +10,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Запрос на создание комбо-набора.
@@ -35,11 +36,26 @@ public class CreateComboRequest {
 
     @NotEmpty(message = "Список категорий не может быть пустым")
     @Schema(
-            description = "Список ID категорий, включённых в комбо (по одному блюду из каждой категории)",
+            description = "Список ID категорий, включённых в комбо (по одному блюду из каждой категории). Минимум 2 категории.",
             example = "[1, 2, 3]",
             requiredMode = Schema.RequiredMode.REQUIRED
     )
     private List<Long> categoryIds;
+
+    /**
+     * Проверка что комбо содержит минимум 2 категории.
+     */
+    public void validateCategories() {
+        if (categoryIds == null || categoryIds.size() < 2) {
+            throw new IllegalArgumentException("Комбо-набор должен содержать минимум 2 категории");
+        }
+        if (categoryIds.size() != categoryIds.stream().distinct().count()) {
+            throw new IllegalArgumentException("Дубликаты категорий в комбо запрещены");
+        }
+        Objects.requireNonNull(name, "Название комбо не может быть null");
+        Objects.requireNonNull(price, "Цена комбо не может быть null");
+        Objects.requireNonNull(dailyLimit, "Лимит комбо не может быть null");
+    }
 
     @Schema(
             description = "Список ID блюд, которые входят в комбо бесплатно (дополнения без доплаты)",

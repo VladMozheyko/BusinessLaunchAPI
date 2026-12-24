@@ -2,7 +2,6 @@ package dev.codelad.lunchservice.service;
 
 import dev.codelad.lunchservice.dto.request.CreateComboRequest;
 import dev.codelad.lunchservice.dto.request.UpdateComboRequest;
-import dev.codelad.lunchservice.dto.request.UpdateComboStatusRequest;
 import dev.codelad.lunchservice.dto.response.ComboFullResponse;
 import dev.codelad.lunchservice.dto.response.ComboResponse;
 import dev.codelad.lunchservice.entity.Category;
@@ -115,17 +114,27 @@ public class ComboService {
         return ComboFullResponse.from(combo);
     }
 
+    /**
+     * Переключить активность комбо (toggle).
+     * Комбо должно принадлежать указанному заведению.
+     */
     @Transactional
-    public Combo updateComboStatus(Long comboId, UpdateComboStatusRequest request) {
+    public Combo toggleComboStatus(Long comboId, Long venueId) {
         Combo combo = comboRepository.findById(comboId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Комбо с ID " + comboId + " не найдено"));
 
-        boolean previousValue = combo.isActive();
-        combo.setActive(request.getIsActive() != null && request.getIsActive());
+        // Проверка что комбо принадлежит заведению пользователя
+        Long comboVenueId = combo.getVenueProfile().getVenueId();
+        if (!comboVenueId.equals(venueId)) {
+            throw new ValidationException("Комбо не принадлежит вашему заведению");
+        }
 
-        log.info("[COMBO_STATUS_UPDATE] Комбо {} изменено: isActive {} -> {}",
-                comboId, previousValue, request.getIsActive() != null && request.getIsActive());
+        boolean previousValue = combo.isActive();
+        combo.setActive(!previousValue);
+
+        log.info("[COMBO_TOGGLE_STATUS] Комбо {} переключено: {} -> {}",
+                comboId, previousValue, !previousValue);
 
         return comboRepository.save(combo);
     }
@@ -175,12 +184,19 @@ public class ComboService {
 
     /**
      * Обновить параметры комбо (название, цена, дневной лимит).
+     * Комбо должно принадлежать указанному заведению.
      */
     @Transactional
-    public Combo updateCombo(Long comboId, UpdateComboRequest request) {
+    public Combo updateCombo(Long comboId, UpdateComboRequest request, Long venueId) {
         Combo combo = comboRepository.findById(comboId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Комбо с ID " + comboId + " не найдено"));
+
+        // Проверка что комбо принадлежит заведению пользователя
+        Long comboVenueId = combo.getVenueProfile().getVenueId();
+        if (!comboVenueId.equals(venueId)) {
+            throw new ValidationException("Комбо не принадлежит вашему заведению");
+        }
 
         if (request.getName() != null) {
             combo.setName(request.getName());
